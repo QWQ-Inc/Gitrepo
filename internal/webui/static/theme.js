@@ -2,7 +2,7 @@
 
 // Light / dark theme. Loaded synchronously in <head> so data-theme is set
 // before the first paint. The choice ("light", "dark", or "system" = follow
-// the operating system) is kept in localStorage; the design kit only reads
+// the operating system) is kept in localStorage; the stylesheets only read
 // data-theme on <html>.
 (function () {
   var KEY = 'gitrepo.theme';

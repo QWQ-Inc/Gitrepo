@@ -758,6 +758,6 @@ GITREPO_CONTRACT=1 go test ./internal/provider -run Contract -v
 GITREPO_CONTRACT=1 GITREPO_CONTRACT_GITHUB=owner/repo GITHUB_TOKEN=… go test ./internal/provider -run Contract -v
 ```
 
-Web 控制台在 `internal/webui/static`，不需要构建步骤。视觉样式来自 StackEnigma design kit（`stackenigma.css`，原样放入，更新时直接替换），控制台自己的样式在 `app.css`，只使用设计包的变量。
+Web 控制台在 `internal/webui/static`，不需要构建步骤。`ui.css` 是设计体系（颜色变量、按钮、输入框、表格、弹窗等），`app.css` 是各页面的布局，只使用 `ui.css` 的变量。配色以蓝色为主色，灰色和白色为底，有浅色和深色两套。
 
-许可证：Apache-2.0。控制台的设计包沿用 Zeabur 开源设计体系（Apache-2.0），字体 Geist / Geist Mono 采用 SIL Open Font License 1.1，署名见 [`internal/webui/static/NOTICE.txt`](internal/webui/static/NOTICE.txt)。
+许可证：Apache-2.0。字体 Geist / Geist Mono 采用 SIL Open Font License 1.1，署名见 [`internal/webui/static/NOTICE.txt`](internal/webui/static/NOTICE.txt)。

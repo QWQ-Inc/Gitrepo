@@ -11,7 +11,7 @@ func TestHandler(t *testing.T) {
 	h := Handler("/ui/")
 	for path, want := range map[string]string{
 		"/ui/": "<title>Gitrepo</title>", "/ui/app.js": "function viewRepos", "/ui/app.css": "Geist Variable",
-		"/ui/stackenigma.css": "--primary", "/ui/theme.js": "data-theme", "/ui/NOTICE.txt": "Apache License",
+		"/ui/ui.css": "--primary", "/ui/theme.js": "data-theme", "/ui/NOTICE.txt": "Open Font License",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -38,7 +38,7 @@ func TestFonts(t *testing.T) {
 // Everything the page loads is served from the console itself: the CSP
 // allows nothing else (no font or script CDNs).
 func TestNoExternalResources(t *testing.T) {
-	for _, name := range []string{"static/index.html", "static/app.css", "static/stackenigma.css", "static/app.js", "static/theme.js"} {
+	for _, name := range []string{"static/index.html", "static/app.css", "static/ui.css", "static/app.js", "static/theme.js"} {
 		b, err := files.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

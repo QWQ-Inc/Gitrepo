@@ -1,12 +1,12 @@
 /*
- * Gitrepo console. The look comes from stackenigma.css (the StackEnigma
- * design kit, loaded first and kept unmodified; see NOTICE.txt); this file
- * only adds what the console needs on top of it, using the kit's tokens.
+ * Gitrepo console: page layout and console-specific pieces. The design
+ * system (tokens, base elements, buttons, inputs, tables, dialogs) is in
+ * ui.css, loaded first; this file uses only its tokens.
  */
 
 /* Geist (Latin, variable weight) is bundled: the console's CSP only allows
    its own origin, and many deployments cannot reach font CDNs. Chinese text
-   falls back to the system font in the kit's stack (PingFang, YaHei, …). */
+   falls back to the system font in ui.css's stack (PingFang, YaHei, …). */
 @font-face {
   font-family: "Geist Variable";
   font-style: normal;
@@ -80,6 +80,16 @@ strong { font-weight: 600; }
 }
 .logout { justify-content: flex-start; padding: 0 8px; }
 body.logged-out .sidebar { display: none; }
+/* A light blue wash behind the top of every page, and behind the sign-in. */
+.main { background: linear-gradient(180deg, var(--primary-softer) 0, transparent 280px) no-repeat; }
+body.logged-out {
+  background:
+    radial-gradient(900px 480px at 15% -10%, var(--primary-soft), transparent 60%),
+    radial-gradient(700px 420px at 100% 0%, var(--primary-softer), transparent 60%),
+    var(--page);
+  background-attachment: fixed;
+}
+body.logged-out .main { background: none; }
 
 /* -------------------------------------------------------- page structure */
 .page-head { align-items: flex-start; }
@@ -131,25 +141,22 @@ body.logged-out .sidebar { display: none; }
 @media (max-width: 560px) {
   .toolbar { flex-direction: column; }
 }
-/* Keep the bar (scrolling) on narrow screens instead of the kit's popup. */
-@media (max-width: 720px) {
-  .tabnav-bar { display: flex; }
-  .tabnav-bar .tab { flex: 0 0 auto; }
-}
+
 .tab .count {
-  min-width: 18px;
-  padding: 0 5px;
+  min-width: 20px;
+  padding: 0 6px;
   border-radius: 999px;
   background: var(--badge-bg);
   color: var(--text-muted);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 11.5px;
+  line-height: 19px;
   text-align: center;
 }
+.tab.active .count { background: var(--primary-soft); color: var(--primary-text); }
 
 /* ---------------------------------------------------------------- stats */
 .stats { margin-bottom: 20px; }
-.stat { padding: 14px 18px; }
+.stat { padding: 16px 20px; }
 .stat-label { color: var(--text-muted); font-size: 12px; }
 .stat-value {
   margin-top: 4px;
@@ -444,9 +451,10 @@ input[type="file"].input::file-selector-button {
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.login-brand .brand-mark { width: 30px; height: 30px; border-radius: 9px; }
-.login-card { padding: 24px; }
-.login-card h1 { font-size: 20px; line-height: 28px; margin-bottom: 4px; }
+.login-brand .brand-mark { width: 34px; height: 34px; border-radius: 10px; }
+.login-card { padding: 28px; border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.login-card h1 { font-size: 20px; line-height: 28px; margin-bottom: 6px; }
+.login-card h1 + label.field, .login-card h1 + .notice { margin-top: 18px; }
 .login-card .hint { margin-bottom: 16px; }
 .login-card .btn { width: 100%; }
 .login-card .error-text { margin: 0 0 12px; }
@@ -514,6 +522,7 @@ body.limited #nav { visibility: hidden; }
   .sidebar-scroll::-webkit-scrollbar { display: none; }
   .side-label { display: none; }
   .nav-link { flex: none; white-space: nowrap; }
+  .nav-link.active::before { display: none; }
   .sidebar-foot {
     flex-direction: row;
     align-items: center;
@@ -523,6 +532,7 @@ body.limited #nav { visibility: hidden; }
   }
   .theme-switch { display: none; }
   .logout span { display: none; }
+  .whoami { display: none; }
   .logout { padding: 0; min-width: var(--control-sm); justify-content: center; }
   .content { padding: 20px 16px 48px; }
   .page-head { flex-direction: column; align-items: stretch; }

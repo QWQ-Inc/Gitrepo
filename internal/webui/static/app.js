@@ -3,7 +3,7 @@
 // Gitrepo admin console. Talks to /api with the admin token kept in
 // sessionStorage (cleared when the tab closes). All DOM is built with
 // textContent and DOM nodes, never HTML strings, so API data cannot inject
-// markup. The look comes from the StackEnigma design kit (stackenigma.css).
+// markup. The look is ui.css (design system) and app.css (page layout).
 
 const TOKEN_KEY = 'gitrepo.token';
 let token = sessionStorage.getItem(TOKEN_KEY) || '';
