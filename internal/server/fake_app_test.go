@@ -21,6 +21,9 @@ type fakeApp struct {
 	minted       map[string]bool
 	mints        int
 	tokenTTL     time.Duration
+	// Created from a manifest: the one-time codes that return the App.
+	slug, owner, pem string
+	codes            map[string]bool
 }
 
 func (f *fakePlatforms) installApp(id string, pub *rsa.PublicKey, accounts map[string]int) {
@@ -80,6 +83,30 @@ func (f *fakePlatforms) serveApp(w http.ResponseWriter, r *http.Request) bool {
 	switch {
 	case a == nil:
 		return false
+	case r.Method == "POST" && strings.HasPrefix(p, "/app-manifests/") && strings.HasSuffix(p, "/conversions"):
+		code := strings.TrimSuffix(strings.TrimPrefix(p, "/app-manifests/"), "/conversions")
+		if r.Header.Get("Authorization") != "" || !a.codes[code] {
+			writeJSONResp(w, 404, map[string]string{"message": "Not Found"})
+			return true
+		}
+		delete(a.codes, code) // one use
+		writeJSONResp(w, 201, map[string]any{"id": json.Number(a.id), "slug": a.slug, "name": a.slug, "pem": a.pem,
+			"html_url": "https://github.example/apps/" + a.slug, "owner": map[string]string{"login": a.owner, "type": "Organization"}})
+		return true
+	case r.Method == "GET" && strings.HasPrefix(p, "/app/installations/") && !strings.HasSuffix(p, "/access_tokens"):
+		if !a.jwtOK(r) {
+			writeJSONResp(w, 401, map[string]string{"message": "A JSON web token could not be decoded"})
+			return true
+		}
+		id := strings.TrimPrefix(p, "/app/installations/")
+		for account, n := range a.installation {
+			if fmt.Sprint(n) == id {
+				writeJSONResp(w, 200, map[string]any{"id": n, "app_id": json.Number(a.id), "account": map[string]string{"login": account}})
+				return true
+			}
+		}
+		writeJSONResp(w, 404, map[string]string{"message": "Not Found"})
+		return true
 	case p == "/installation/repositories":
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !a.minted[tok] {

@@ -610,3 +610,23 @@ Hub 自己实现了 LFS 服务端（`internal/lfs`）：
 - **约束不变**：同源 CSP，不引用外部资源；字体仍打包 Geist / Geist Mono。
 - **核对**：用 Playwright 在浅色、深色和手机宽度下截图核对了登录、仓库列表、仓库详情、访问令牌、账户、平台凭据和弹窗，页面没有控制台错误，手机宽度没有横向溢出。
 
+## 一键创建 GitHub App
+
+- **需求**：不用在 GitHub 上手动建 App、下载私钥、复制 App ID 和安装 ID。
+- **用 GitHub 的 App manifest 流程**：
+  1. 浏览器把描述 App 的 manifest 用表单 POST 到 GitHub（组织的 `/organizations/<org>/settings/apps/new`，或个人的 `/settings/apps/new`）。
+  2. 用户在 GitHub 上确认后，GitHub 带一次性 code 跳回 `redirect_url`。Gitrepo 用 code 调 `POST /app-manifests/{code}/conversions`，换到 App ID、slug 和私钥，立即存成 target。
+  3. 接着把浏览器送到安装页（github.com 是 `/apps/<slug>/installations/new`，Enterprise Server 是 `/github-apps/...`）。安装后 GitHub 带 `installation_id` 跳回 `setup_url`，Gitrepo 用 App 的 JWT 查询这个安装：它必须属于这个 App，账号作为命名空间。
+- **manifest 的内容**：
+  - 权限是镜像需要的最小集合：contents、workflows、administration 写，metadata 读。
+  - 不启用 webhook：Gitrepo 只调用 GitHub。
+  - 私有 App。
+- **为什么要一个中转页**：控制台的 CSP 有 `form-action 'none'`，不能向外站提交表单。所以由服务端单独渲染一个页面，它自己的 CSP 只允许提交到那一个 GitHub 地址，提交脚本是同源的静态文件 `submit.js`；没有脚本时，页面上的按钮也能提交。
+- **防止植入别人的 App**：
+  - 流程状态（目标名、组织、发起人、截止时间、随机数）用实例密钥加密后放在 `state` 里，服务端不保存。
+  - 同一个随机数写进 HttpOnly、SameSite=Lax、只在 `/auth/github-app/` 下发送的 cookie。这个 cookie 由控制台的 API 调用设置，只有发起流程的浏览器有。
+  - 回调时状态和 cookie 必须一致。否则别人可以把自己 App 的 code 做成链接发给管理员，让镜像推到他的 App 上。
+  - 测试里去掉这项检查，"陌生浏览器完成流程"的用例会失败。
+- **不丢私钥**：换到私钥时 App 已经在 GitHub 上建好了，所以先存 target 再去安装。如果这期间名字被占了，就加上 App ID 作后缀。没有完成安装的 target 会记下 slug，页面上显示"去安装"；在 GitHub 上自己装的，"验证"时按命名空间自动查找安装。
+- **只在控制台**：流程和发起它的浏览器绑定，所以 `gr` 没有对应命令。
+

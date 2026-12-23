@@ -262,6 +262,7 @@ body.logged-out .main { background: none; }
 .empty .empty-title { color: var(--text); font-weight: 500; margin-bottom: 4px; }
 .empty code { font-size: 12px; }
 .empty .btn { margin-top: 14px; }
+.empty-actions { justify-content: center; flex-wrap: wrap; }
 .state-cell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .mirror-states { display: flex; flex-direction: column; gap: 4px; }
 .mirror-states .faint { font-size: 12px; }
@@ -492,6 +493,7 @@ body.limited #nav { visibility: hidden; }
 .table td .ro-compact.ro-narrow { max-width: 300px; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .token-grace { margin-top: 6px; max-width: 420px; }
+.app-install { margin-top: 6px; max-width: 320px; }
 .tag-list .badge { white-space: nowrap; }
 
 /* ------------------------------------------------------ narrow screens */

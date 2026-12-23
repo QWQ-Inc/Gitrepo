@@ -206,23 +206,26 @@ func orAll(repos []string) string {
 }
 
 type targetOut struct {
-	ID           int64      `json:"id"`
-	Name         string     `json:"name"`
-	Provider     string     `json:"provider"`
-	BaseURL      string     `json:"base_url,omitempty"`
-	APIURL       string     `json:"api_url,omitempty"`
-	Namespace    string     `json:"namespace,omitempty"`
-	URLTemplate  string     `json:"url_template,omitempty"`
-	Visibility   string     `json:"visibility,omitempty"`
-	AutoCreate   bool       `json:"auto_create"`
-	MaxFileSize  int64      `json:"max_file_size,omitempty"`
-	MaxLFSSize   int64      `json:"max_lfs_object_size,omitempty"`
-	CredKind     string     `json:"credential_kind"`
-	CredUsername string     `json:"credential_username,omitempty"`
-	HasSecret    bool       `json:"has_secret"`
-	AppID        string     `json:"app_id,omitempty"`
-	Installation string     `json:"installation_id,omitempty"`
-	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Provider     string `json:"provider"`
+	BaseURL      string `json:"base_url,omitempty"`
+	APIURL       string `json:"api_url,omitempty"`
+	Namespace    string `json:"namespace,omitempty"`
+	URLTemplate  string `json:"url_template,omitempty"`
+	Visibility   string `json:"visibility,omitempty"`
+	AutoCreate   bool   `json:"auto_create"`
+	MaxFileSize  int64  `json:"max_file_size,omitempty"`
+	MaxLFSSize   int64  `json:"max_lfs_object_size,omitempty"`
+	CredKind     string `json:"credential_kind"`
+	CredUsername string `json:"credential_username,omitempty"`
+	HasSecret    bool   `json:"has_secret"`
+	AppID        string `json:"app_id,omitempty"`
+	Installation string `json:"installation_id,omitempty"`
+	// AppSlug is set for a GitHub App created from the console; with no
+	// installation yet, the console offers to install it.
+	AppSlug   string     `json:"app_slug,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// ExpiresAuto: the expiry was read from the platform.
 	ExpiresAuto bool       `json:"expires_detected,omitempty"`
 	CreatedAt   *time.Time `json:"created_at"`
@@ -234,7 +237,7 @@ func toTargetOut(t *store.Target) targetOut {
 		ID: t.ID, Name: t.Name, Provider: t.Provider, BaseURL: t.BaseURL, APIURL: t.APIURL,
 		Namespace: t.Namespace, URLTemplate: t.URLTemplate, Visibility: t.Visibility, AutoCreate: t.AutoCreate,
 		MaxFileSize: t.MaxFileSize, MaxLFSSize: t.MaxLFSObjectSize, CredKind: t.CredKind, CredUsername: t.CredUsername, HasSecret: len(t.CredSecret) > 0,
-		AppID: t.AppID, Installation: t.InstallationID,
+		AppID: t.AppID, Installation: t.InstallationID, AppSlug: t.AppSlug,
 		ExpiresAt: ts(t.ExpiresAt), ExpiresAuto: t.ExpiresAuto, CreatedAt: ts(t.CreatedAt), UpdatedAt: ts(t.UpdatedAt),
 	}
 }
@@ -623,6 +626,7 @@ func (s *Server) apiCheckTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	s.findAppInstallation(ctx, t) // a GitHub App installed later from GitHub's pages
 	secret, err := s.targetSecret(ctx, t)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})

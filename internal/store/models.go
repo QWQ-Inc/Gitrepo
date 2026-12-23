@@ -46,8 +46,10 @@ type Target struct {
 	// AppID and InstallationID identify a GitHub App credential.
 	AppID          string
 	InstallationID string
-	SSHKnownHosts  string
-	ExpiresAt      int64
+	// AppSlug is set for an App created from the console (its install link).
+	AppSlug       string
+	SSHKnownHosts string
+	ExpiresAt     int64
 	// ExpiresAuto: ExpiresAt was read from the platform (a value set by an
 	// administrator is never replaced by a detected one).
 	ExpiresAuto bool
@@ -193,14 +195,14 @@ func (t *Token) PrevActive() bool { return t.PrevHash != "" && t.PrevExpiresAt >
 
 const targetCols = `id, name, provider, base_url, api_url, namespace, url_template, visibility,
 auto_create, max_file_size, max_lfs_object_size, cred_kind, cred_username, cred_secret, ssh_known_hosts, expires_at, created_at, updated_at,
-cred_app_id, cred_installation_id, expires_auto`
+cred_app_id, cred_installation_id, expires_auto, app_slug`
 
 func scanTarget(sc interface{ Scan(...any) error }) (*Target, error) {
 	var t Target
 	var auto, expAuto int
 	err := sc.Scan(&t.ID, &t.Name, &t.Provider, &t.BaseURL, &t.APIURL, &t.Namespace, &t.URLTemplate, &t.Visibility,
 		&auto, &t.MaxFileSize, &t.MaxLFSObjectSize, &t.CredKind, &t.CredUsername, &t.CredSecret, &t.SSHKnownHosts, &t.ExpiresAt, &t.CreatedAt, &t.UpdatedAt,
-		&t.AppID, &t.InstallationID, &expAuto)
+		&t.AppID, &t.InstallationID, &expAuto, &t.AppSlug)
 	if err != nil {
 		return nil, wrapErr(err)
 	}
@@ -214,11 +216,11 @@ func (s *Store) CreateTarget(ctx context.Context, t *Target) error {
 	t.CreatedAt, t.UpdatedAt = now, now
 	res, err := s.db.ExecContext(ctx, `INSERT INTO targets (name, provider, base_url, api_url, namespace, url_template, visibility,
 auto_create, max_file_size, max_lfs_object_size, cred_kind, cred_username, cred_secret, ssh_known_hosts, expires_at, created_at, updated_at,
-cred_app_id, cred_installation_id, expires_auto)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+cred_app_id, cred_installation_id, expires_auto, app_slug)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.Name, t.Provider, t.BaseURL, t.APIURL, t.Namespace, t.URLTemplate, t.Visibility,
 		b2i(t.AutoCreate), t.MaxFileSize, t.MaxLFSObjectSize, t.CredKind, t.CredUsername, t.CredSecret, t.SSHKnownHosts, t.ExpiresAt, t.CreatedAt, t.UpdatedAt,
-		t.AppID, t.InstallationID, b2i(t.ExpiresAuto))
+		t.AppID, t.InstallationID, b2i(t.ExpiresAuto), t.AppSlug)
 	if err != nil {
 		return wrapErr(err)
 	}
@@ -240,10 +242,10 @@ func (s *Store) UpdateTargetChecked(ctx context.Context, t *Target, prevUpdatedA
 	updated := max(Now(), prevUpdatedAt+1)
 	res, err := tx.ExecContext(ctx, `UPDATE targets SET provider=?, base_url=?, api_url=?, namespace=?, url_template=?, visibility=?,
 auto_create=?, max_file_size=?, max_lfs_object_size=?, cred_kind=?, cred_username=?, cred_secret=?, ssh_known_hosts=?, expires_at=?, updated_at=?,
-cred_app_id=?, cred_installation_id=?, expires_auto=? WHERE id=? AND updated_at=?`,
+cred_app_id=?, cred_installation_id=?, expires_auto=?, app_slug=? WHERE id=? AND updated_at=?`,
 		t.Provider, t.BaseURL, t.APIURL, t.Namespace, t.URLTemplate, t.Visibility,
 		b2i(t.AutoCreate), t.MaxFileSize, t.MaxLFSObjectSize, t.CredKind, t.CredUsername, t.CredSecret, t.SSHKnownHosts, t.ExpiresAt, updated,
-		t.AppID, t.InstallationID, b2i(t.ExpiresAuto), t.ID, prevUpdatedAt)
+		t.AppID, t.InstallationID, b2i(t.ExpiresAuto), t.AppSlug, t.ID, prevUpdatedAt)
 	if err != nil {
 		return wrapErr(err)
 	}
@@ -259,6 +261,20 @@ cred_app_id=?, cred_installation_id=?, expires_auto=? WHERE id=? AND updated_at=
 		return err
 	}
 	t.UpdatedAt = updated
+	return nil
+}
+
+// SetAppInstallation records where a GitHub App credential's App is
+// installed; an empty namespace becomes that account.
+func (s *Store) SetAppInstallation(ctx context.Context, id int64, installationID, account string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE targets SET cred_installation_id=?, namespace=CASE WHEN namespace='' THEN ? ELSE namespace END,
+updated_at=? WHERE id=? AND cred_kind='github-app'`, installationID, account, Now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
 	return nil
 }
 

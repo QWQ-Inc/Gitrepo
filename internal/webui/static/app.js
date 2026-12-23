@@ -49,6 +49,7 @@ const ICONS = {
   download: ['M12 4v11', 'M7 10l5 5 5-5', 'M5 20h14'],
   login: ['M10 17l5-5-5-5', 'M15 12H3', 'M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5'],
   stack: ['M12 3 3 7.5l9 4.5 9-4.5L12 3z', 'M3 12l9 4.5 9-4.5', 'M3 16.5l9 4.5 9-4.5'],
+  github: ['M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21'],
   rocket: ['M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2', 'M9 15l-3-3c1-4 4.5-8 12-9-1 7.5-5 11-9 12z', 'M15 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0z'],
   logo: [],
 };
@@ -332,7 +333,7 @@ function confirmDialog({ title, message, ok, danger, typeToConfirm }) {
 const routes = [
   [/^#?\/?$/, viewRepos],
   [/^#\/repo\/([^/?]+)\/([^/?]+)(?:\?tab=([a-z]+))?$/, viewRepo],
-  [/^#\/targets$/, viewTargets],
+  [/^#\/targets(?:\?.*)?$/, viewTargets],
   [/^#\/bindings$/, viewBindings],
   [/^#\/protect$/, viewProtect],
   [/^#\/tokens$/, viewTokens],
@@ -1033,14 +1034,49 @@ const PROVIDERS = [
 const PROVIDER_LABEL = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea', gitee: 'Gitee', generic: 'Git' };
 const CRED_LABEL = { token: '访问令牌', basic: '用户名 + 密码', ssh: 'SSH 私钥', none: '匿名', 'github-app': 'GitHub App' };
 
+// githubAppModal creates a GitHub App from a manifest: the browser goes to
+// GitHub to confirm, then installs it, and returns with the App stored as a
+// platform credential.
+function githubAppModal() {
+  const host = location.hostname.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  formModal({
+    title: '一键创建 GitHub App', submitText: '前往 GitHub', wide: true,
+    intro: '填好后会跳到 GitHub 确认创建，接着选择安装到哪些仓库，完成后自动回到这里，App ID、私钥和安装 ID 都会保存为平台凭据，不用手动复制。App 申请的权限：仓库内容和 Workflow 文件读写（推送）、仓库管理（建仓、改可见性）、元数据只读；不接收 webhook。',
+    fields: [
+      field('凭据名称', h('input', { name: 'target', required: true, value: 'github', pattern: '[A-Za-z0-9._\\-]+' }), null, '在 Gitrepo 里引用它的名字'),
+      field('GitHub 组织（可选）', h('input', { name: 'org', placeholder: '留空表示你的个人账号', pattern: '[A-Za-z0-9][A-Za-z0-9\\-]*' }), null, '镜像仓库建在这里；需要是这个组织的管理员'),
+      field('App 名称', h('input', { name: 'name', required: true, maxlength: 34, value: ('gitrepo-' + host).slice(0, 34) }), null, '在 GitHub 上全局唯一，最多 34 个字符'),
+      field('GitHub 地址（可选）', h('input', { name: 'base_url', type: 'url', placeholder: 'https://github.com' }), null, 'GitHub Enterprise Server 才需要填'),
+    ],
+    submit: async (d) => {
+      const res = await api('POST', '/api/github-app/start', { target: d.target, org: d.org, name: d.name, base_url: d.base_url });
+      location.href = res.url;
+      return false;
+    },
+  });
+}
+
 async function viewTargets() {
+  // Back from GitHub after creating (and installing) an App.
+  const back = new URLSearchParams(location.hash.split('?')[1] || '');
+  if (back.has('github_app') || back.has('github_app_error')) {
+    history.replaceState(null, '', location.pathname + '#/targets');
+    if (back.get('github_app_error')) toast('GitHub App 没有完成：' + back.get('github_app_error'), true);
+    else toast(`GitHub App 已创建并安装，保存为平台凭据 ${back.get('github_app')}`);
+  }
   const targets = await api('GET', '/api/targets');
   const rows = targets.map((t) => h('tr', {},
     h('td', {}, h('div', { class: 'cell-title' }, t.name), h('div', { class: 'cell-sub' }, PROVIDER_LABEL[t.provider] || t.provider)),
     h('td', {}, t.namespace || h('span', { class: 'faint' }, '—')),
     h('td', { class: 'mono' }, t.url_template || t.base_url || '（默认）'),
     h('td', {}, t.credential_kind === 'github-app' ? `GitHub App ${t.app_id}` : (CRED_LABEL[t.credential_kind] || t.credential_kind),
-      t.credential_kind === 'github-app' ? h('div', { class: 'cell-sub' }, '安装 ' + t.installation_id) : null,
+      t.credential_kind === 'github-app' && t.installation_id ? h('div', { class: 'cell-sub' }, '安装 ' + t.installation_id) : null,
+      t.credential_kind === 'github-app' && !t.installation_id ? h('div', { class: 'notice notice-warn app-install' }, 'App 还没有安装到 GitHub 账号上。',
+        t.app_slug ? h('div', {}, h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: action(async () => {
+          const res = await api('POST', '/api/github-app/install', { target: t.name });
+          location.href = res.url;
+          return false;
+        }) }, '去安装')) : null) : null,
       t.credential_username ? h('div', { class: 'cell-sub' }, t.credential_username) : null),
     h('td', { class: 'nowrap' }, t.expires_at ? fmtDay(t.expires_at) : h('span', { class: 'faint' }, '—'),
       t.expires_detected ? h('div', { class: 'cell-sub' }, '从平台读取') : null),
@@ -1059,9 +1095,12 @@ async function viewTargets() {
       }, '已删除') }, '删除'))));
 
   fill(app, 
-    pageHead('平台凭据', '每个平台账号填一次。凭据用主密钥加密后入库，界面和 API 都不会再显示。', [addButton('添加平台凭据', targetModal), refreshButton()]),
+    pageHead('平台凭据', '每个平台账号填一次。凭据用主密钥加密后入库，界面和 API 都不会再显示。', [
+      h('button', { class: 'btn', type: 'button', onclick: githubAppModal }, icon('github'), '一键创建 GitHub App'),
+      addButton('添加平台凭据', targetModal), refreshButton()]),
     table(['名称', '命名空间', '地址', '凭据', '过期', ''], rows,
-      [h('div', { class: 'empty-title' }, '还没有平台凭据'), h('div', {}, '添加 GitHub、GitLab、Gitea、Gitee 的账号，或任意 Git 服务器。'), addButton('添加平台凭据', targetModal)]));
+      [h('div', { class: 'empty-title' }, '还没有平台凭据'), h('div', {}, '添加 GitHub、GitLab、Gitea、Gitee 的账号，或任意 Git 服务器。GitHub 可以一键创建 App，不用手动复制密钥。'),
+        h('div', { class: 'rowflex empty-actions' }, h('button', { class: 'btn', type: 'button', onclick: githubAppModal }, icon('github'), '一键创建 GitHub App'), addButton('添加平台凭据', targetModal))]));
 }
 
 async function writeCheck(t) {

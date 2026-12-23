@@ -410,6 +410,11 @@ CREATE TABLE users (
   last_login_at       INTEGER NOT NULL DEFAULT 0
 );
 `,
+	// 18: a GitHub App created from the console keeps its slug, for the
+	// link that installs it.
+	`
+ALTER TABLE targets ADD COLUMN app_slug TEXT NOT NULL DEFAULT '';
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

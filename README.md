@@ -112,6 +112,20 @@ gr target check github --write     # 完整检查：在平台上建一个临时�
 
 个人令牌属于某个人：人离职、令牌过期，镜像就断了，而且令牌的权限往往比需要的大。GitHub App 属于组织，Gitrepo 只保存 App 的私钥，每次需要时用它签一个 JWT，换取有效期一小时的安装令牌，缓存起来供 API 和 git 使用；剩余有效期不足 40 分钟时自动换新（比最长的操作，即 30 分钟的 Release 发布，更长）。
 
+**一键创建（推荐）**：在控制台"平台凭据"页面点"一键创建 GitHub App"，填写凭据名称、组织（留空为个人账号）和 App 名称，然后：
+
+1. 浏览器跳到 GitHub，确认创建 App。权限已经按下面的要求填好，不接收 webhook。
+2. 接着选择安装到哪些仓库。选 **All repositories**，以后新建的镜像才在 App 的范围内。
+3. 自动回到 Gitrepo，App ID、私钥和安装 ID 已保存为平台凭据，不用手动复制。
+
+说明：
+- `public_url` 必须是浏览器能访问到的地址（GitHub 会把浏览器送回这里），通常是 https。
+- GitHub Enterprise Server 填上它的地址即可。
+- 这个流程和发起它的浏览器绑定：链接被别人拿到也用不了。
+- 如果在 GitHub 上没有完成安装，平台凭据页会显示"去安装"按钮；之后在 GitHub 上自己安装的，点"验证"会自动找到安装。
+
+**手动创建**：
+
 1. 在组织的 Settings → Developer settings → GitHub Apps 新建一个 App。
    - Webhook 不需要，可以关闭。
    - 仓库权限：Contents 读写、Metadata 只读。自动建仓还需要 Administration 读写。推送 `.github/workflows/` 下的文件需要 Workflows 读写。
@@ -619,6 +633,8 @@ gr deploy  add|set|list|trigger|rm       部署钩子：分支有新提交时通
 | POST | `/api/repos/{org}/{name}/releases/{tag}/publish` | 发布或重新发布，`{"wait":true,"adopt":false,"force":false}` |
 | PUT/GET/DELETE | `/api/repos/{org}/{name}/releases/{tag}/assets/{file}` | 上传（请求体即文件内容）/ 下载 / 删除附件 |
 | GET/POST | `/api/tokens`，DELETE `/api/tokens/{id}` | 客户端 token |
+| POST | `/api/github-app/start` | 一键创建 GitHub App：`{"target":"github","org":"acme","name":"gitrepo-example","base_url":""}`，返回要在浏览器里打开的地址（同时设置绑定浏览器的 cookie）；GitHub 回调 `/auth/github-app/created`、`/auth/github-app/installed` |
+| POST | `/api/github-app/install` | `{"target":"github"}`：已创建但没有安装的 App 的安装地址 |
 | GET | `/api/auth/status`（无需令牌） | 是否还没有账号（需要创建第一个） |
 | POST | `/api/auth/setup`、`/api/auth/login`、`/api/auth/reset`（无需令牌） | 用管理令牌创建第一个账号 / 用户名密码登录，返回会话 / 用管理令牌重置密码 |
 | GET | `/api/me`，POST `/api/me/password` | 当前身份 / 修改自己的密码（任何登录的账号） |
