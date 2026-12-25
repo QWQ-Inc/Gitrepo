@@ -35,6 +35,7 @@
 
 ### 修复
 
+- 有读权限的人知道提交 ID 时，可以用 git 协议 v2 取回备份（`refs/backup/`）里的提交，例如为了去掉误提交的密钥而强推掉的那个：隐藏 ref 只是不公布，v2 会发送客户端点名的任何对象。现在 Hub 在打包前检查每个要发送的对象（`uploadpack.packObjectsHook`），HTTPS 和 SSH、协议 v0 和 v2、边缘节点都一样：提交和标签必须能从可见的分支或标签到达，只被备份或内部 ref 引用的文件和目录对象也不发送。协议 v2 照常使用，bundle-uri、partial clone、按 ID 拉取分支上的提交不受影响。
 - 平台滚动更新（新实例先启动、旧实例后停止，共用一块数据盘）之后，git 子进程连不上服务：push 能进 Hub，但不同步到镜像，强推覆盖的历史没有备份，push 没有审计记录；写入检查和同步报错 `dial unix …/gitrepo.sock: no such file or directory`。原因是旧实例退出时删掉了新实例的内部 socket。现在每个进程使用自己的 socket，启动时只清理已经没有进程监听的旧 socket。`gr doctor` 新增内部 socket 检查。
 
 ## v0.1.0

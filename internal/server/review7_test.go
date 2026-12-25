@@ -409,6 +409,11 @@ func TestSnapshotRestoreRebuildsEdges(t *testing.T) {
 	if fetchBySHA(n.url(dev.Token, "acme/app"), later) == nil {
 		t.Fatalf("the edge still serves %s, which the restored hub does not have", later[:12])
 	}
+	if edgeRepo := filepath.Join(n.cfg.ReposDir(), "acme", "app.git"); !e.git.HasObject(t.Context(), edgeRepo, base) {
+		t.Fatalf("setup: %s is not the edge's copy", edgeRepo)
+	} else if e.git.HasObject(t.Context(), edgeRepo, later) {
+		t.Fatalf("the edge still has %s, which the restored hub does not have", later[:12])
+	}
 }
 
 // Creating a repository by pushing to a new URL is audited like POST

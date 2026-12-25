@@ -231,7 +231,8 @@ func (s *Server) servePull(w http.ResponseWriter, r *http.Request) {
 
 // runPullBackend serves a pull with git protocol v0: in v2 a client may
 // fetch any object by its ID, hidden branches included, while v0 only
-// serves what is reachable from the refs it advertised.
+// serves what is reachable from the refs it advertised. (The pack-objects
+// hook refuses such objects too; v0 keeps addresses safe without it.)
 func (s *Server) runPullBackend(w http.ResponseWriter, r *http.Request, pathInfo, service string, env []string) {
 	r.Header.Del("Git-Protocol")
 	if strings.HasSuffix(pathInfo, "/info/refs") {
