@@ -26,7 +26,50 @@ func (s *Server) internalHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/askpass", s.handleAskpass)
 	mux.HandleFunc("POST /internal/post-receive", s.handlePostReceive)
+	mux.HandleFunc("POST /internal/push-rejected", s.handlePushRejected)
 	return mux
+}
+
+// handlePushRejected records a push the pre-receive hook refused (push
+// rules, branch protection, file size): who tried what, and why.
+func (s *Server) handlePushRejected(w http.ResponseWriter, r *http.Request) {
+	var req githooks.RejectedRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(s.hookToken)) != 1 {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if _, _, err := registry.ParseSlug(req.Repo); err != nil {
+		http.Error(w, "bad repository", http.StatusBadRequest)
+		return
+	}
+	var refs []string
+	for i, u := range req.Updates {
+		if i == 10 {
+			refs = append(refs, "…")
+			break
+		}
+		refs = append(refs, strings.TrimPrefix(u.Ref, "refs/heads/"))
+	}
+	reasons := req.Problems
+	if len(reasons) > 5 {
+		reasons = append(append([]string{}, reasons[:5]...), "…")
+	}
+	transport, pusher := req.Transport, req.Pusher
+	if transport == "" {
+		transport = "http"
+	}
+	if pusher == "" {
+		pusher = "unknown"
+	}
+	s.recordAudit(&store.AuditEntry{
+		Actor: pusher, Via: transport, ClientAddr: req.ClientAddr, Action: "git push rejected", Repo: req.Repo,
+		Status: http.StatusForbidden, Detail: strings.Join(refs, ", ") + ": " + strings.Join(reasons, "; "),
+	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleAskpass(w http.ResponseWriter, r *http.Request) {

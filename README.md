@@ -230,6 +230,7 @@ gr protect add '*' main                    # 所有仓库的 main：禁止强推
 gr protect add 'acme/*' 'release/*'        # acme 下所有仓库的 release/ 分支
 gr protect add acme/app 'refs/tags/v*'     # 版本标签不能被移动或删除
 gr protect add acme/app develop --allow-delete   # 只禁止强推
+gr protect add 'acme/*' main --allow-force --allow-delete --pushers 'ci,user:alice'   # 只有 ci 和 alice 能推送 main
 gr protect list
 gr protect rm 3
 ```
@@ -239,8 +240,66 @@ gr protect rm 3
 - 仓库写法与 token 的仓库范围相同（`acme/app`、`acme/*`、`*`；只写组织名 `acme` 会被拒绝，因为它匹配不到任何仓库）；分支可以写名字或模式，标签要写完整的 `refs/tags/…`。和 shell 通配一样，`*` 不跨越 `/`。
 - 只禁止强推、允许删除的规则（`--allow-delete`）不能被"先删除、再用改写过的历史重建"绕过：重建时如果不包含删除前的提交（删除时备份在 `refs/backup/` 下，保留期内都会检查），同样按强推拒绝。受保护的标签删除后，只能在原来的提交上重建。
 - 没有例外：admin 也一样。确实需要改写时（例如清除误提交的密钥），先删除规则，改写完再加回来。规则的增删都记在审计日志里，被覆盖的历史照常保存在 `refs/backup/` 下。
+- `--pushers` 限定只有哪些身份能推送匹配的分支（其他人即使有写权限也会被拒绝），写令牌名（`ci`）、账户（`user:alice`）、SSH 密钥（`ssh:laptop`）或单点登录（`sso:*`），逗号分隔，可以用 `*`。
 - 控制台的"分支保护"页面可以管理规则，仓库页面会显示适用于它的规则。
 - 规则读取失败时（例如数据库异常），push 会被拒绝，而不是绕过规则。
+
+## 推送规则
+
+在 Hub 上定一次规则，所有 push 都按它检查，镜像只会收到合规的提交。GitLab 的 push rules、GitHub 私有仓库的 rulesets 这类功能在这些平台上要付费；在 Gitrepo 上，规则由 Hub 执行，镜像平台用免费版即可。
+
+```bash
+# Conventional Commits 提交说明，分支命名
+gr rules add conventional --repos 'acme/*' \
+  --message-regex '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\(.+\))?!?: .+' \
+  --branch-regex '^(main|develop|(feature|fix|release)/.+)$'
+# 所有仓库：禁止提交密钥、二进制和大文件
+gr rules add hygiene --prevent-secrets --deny-files '\.(exe|dll|zip)$' --max-file-size 20MiB
+# 只接受公司邮箱，提交要有 Signed-off-by（DCO）
+gr rules add company --author-email-regex '@example\.com$' --require-signoff
+gr rules list
+gr rules set conventional --disable        # 先停用，保留规则
+gr rules rm company
+```
+
+可以检查的内容：
+
+| 规则 | 说明 |
+|---|---|
+| `--message-regex` | 每个新提交的说明都要匹配（合并提交不检查） |
+| `--message-deny-regex` | 提交说明不能匹配，例如 `'(?i)\bwip\b'` |
+| `--require-signoff` | 提交说明要有 `Signed-off-by:`（`git commit -s`） |
+| `--branch-regex`、`--tag-regex` | 新建的分支、标签名要匹配（已有的不受影响） |
+| `--author-email-regex` | 作者和提交者的邮箱都要匹配 |
+| `--deny-files` | 新增或修改的文件路径不能匹配 |
+| `--prevent-secrets` | 不能提交私钥文件（`id_rsa` 等）、凭据文件（`.netrc`、`.git-credentials`、`.aws/credentials`、`.p12`、`.key` 等）、`.env`（`.env.example` 这类模板除外），以及内容里含私钥或常见平台令牌（GitHub、GitLab、AWS、Slack、Gitrepo 等）的文件 |
+| `--max-file-size` | 单个文件的上限（另外还有按镜像平台计算的上限，见"策略"） |
+
+- **只检查新提交**：只检查 Hub 上的分支和标签里还没有的提交和文件。规则生效前已经在 Hub 上的历史不受影响，所以随时可以加规则，不需要先清理历史。
+- **整个 push 一起拒绝**：有一个提交不符合，整个 push 都不生效，所有原因一次列出（包括分支保护的原因）。被拒绝的 push 记在审计日志里（`git push rejected`），能看到是谁、推了什么、为什么被拒。
+- **多条规则同时生效**：适用于一个仓库的规则都会检查；`--repos` 的写法与 token 的仓库范围相同，可以写多个。
+- 正则使用 Go（RE2）语法。
+- 控制台的"推送规则"页面可以管理规则，有常用模板；仓库页面会显示适用于它的规则。
+- 规则读取失败时，push 会被拒绝，而不是绕过规则。
+
+### 在本地提前检查
+
+```bash
+cd my-project
+gr hooks install                 # 远端默认是 hub，没有就用 origin；--remote 指定
+gr rules check                   # 手动检查当前分支还没推送的提交
+```
+
+`gr hooks install` 在这个仓库里装上 `commit-msg` 和 `pre-push` 两个钩子，用和 Hub 完全相同的规则检查：提交说明不符合时 `git commit` 当场失败，提交内容不符合时 `git push` 在发送前就失败，不用等 Hub 拒绝。
+
+- 规则从 Hub 读取（`GET /api/repos/{org}/{name}/push-rules`，对仓库有读权限即可），用的是这个远端已有的 git 凭据（地址里的令牌或 credential helper），也可以用 `GITREPO_TOKEN`。读到的规则缓存 10 分钟；Hub 暂时连不上时，用上次缓存的规则，没有缓存就跳过本地检查。
+- 只检查推到 Hub 的 push，推到其他远端不检查。
+- `git commit --no-verify`、`git push --no-verify` 只能跳过本地检查，Hub 照样检查。
+- 已有的同名钩子不会被覆盖，除非加 `--force`。删除 `.git/hooks/commit-msg` 和 `pre-push` 即可卸载。
+
+### 镜像上的直接提交
+
+规则在 Hub 上执行。有人绕过 Hub 直接推到镜像时，Gitrepo 会把它当作分叉报告；镜像设为 `--on-divergence overwrite` 时，下一次同步会把镜像恢复成 Hub 的内容（被覆盖的提交备份在 Hub 的 `refs/backup/` 下）。如果需要从根本上避免，可以只把镜像的写权限给 Gitrepo 使用的凭据。
 
 ## 接管已有仓库
 
@@ -592,7 +651,9 @@ gr key     add|list|rm                   SSH 公钥
 gr ssh                                   SSH 地址与主机指纹
 gr webhook add|list|test|enable|disable|rm
 gr backup  list|restore|purge            被覆盖历史的隐藏备份
-gr protect add|list|rm                   分支保护：禁止强推和删除
+gr protect add|list|rm                   分支保护：禁止强推和删除，限定谁能推送
+gr rules   add|set|list|rm|check         推送规则：提交说明、分支和标签名、作者邮箱、文件、密钥
+gr hooks   install                       在本地仓库装钩子，提交和 push 前按 Hub 的推送规则检查
 gr audit   [--repo] [--actor] [--action] 审计日志
 gr release create|edit|upload|remove-file|publish|list|show|download|rm  发布到所有镜像的 Release
 gr doctor                                部署自检：工具、public_url、磁盘、各平台凭据、镜像、边缘节点
@@ -614,7 +675,9 @@ gr deploy  add|set|list|trigger|rm       部署钩子：分支有新提交时通
 | GET/PATCH/DELETE | `/api/targets/{name}` | 查看 / 修改（含轮换凭据）/ 删除 |
 | POST | `/api/targets/{name}/check` | 验证凭据 |
 | GET/POST | `/api/bindings`，DELETE `/api/bindings/{id}` | 组织 → target 的默认规则 |
-| GET/POST | `/api/protections`，DELETE `/api/protections/{id}` | 分支保护，`{"repos":"acme/*","ref":"main","deny_force":true,"deny_delete":true}` |
+| GET/POST | `/api/protections`，DELETE `/api/protections/{id}` | 分支保护，`{"repos":"acme/*","ref":"main","deny_force":true,"deny_delete":true,"pushers":["ci"]}` |
+| GET/POST | `/api/push-rules`，GET/PATCH/DELETE `/api/push-rules/{name}` | 推送规则，`{"name":"conv","repos":["acme/*"],"rules":{"message_regex":"…","prevent_secrets":true,"max_file_size":10485760},"enabled":true}` |
+| GET | `/api/repos/{org}/{name}/push-rules` | 适用于这个仓库的推送规则（对仓库有读权限即可，`gr hooks install` 用它） |
 | GET/POST | `/api/repos` | 列出 / 登记仓库 |
 | GET/DELETE | `/api/repos/{org}/{name}` | 状态详情 / 注销（数据移入 trash） |
 | PATCH | `/api/repos/{org}/{name}` | 修改可见性 `{"visibility":"private"}`，同时修改跟随仓库的镜像，返回各镜像的结果 |

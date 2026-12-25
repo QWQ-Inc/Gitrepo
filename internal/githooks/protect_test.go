@@ -47,7 +47,7 @@ func TestProtectRules(t *testing.T) {
 		{RefUpdate{Old: zero, New: b, Ref: "refs/tags/v0.9"}, "cannot be re-created on another commit"},
 	}
 	for _, c := range cases {
-		got := strings.Join(checkProtected(rules, []RefUpdate{c.u}), "; ")
+		got := strings.Join(checkProtected(rules, []RefUpdate{c.u}, "dev"), "; ")
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s %s→%s: %q, want %q", c.u.Ref, c.u.Old, c.u.New, got, c.want)
 		}

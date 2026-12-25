@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -22,11 +23,12 @@ type protectionOut struct {
 	Ref        string     `json:"ref"`
 	DenyForce  bool       `json:"deny_force"`
 	DenyDelete bool       `json:"deny_delete"`
+	Pushers    []string   `json:"pushers,omitempty"`
 	CreatedAt  *time.Time `json:"created_at"`
 }
 
 func toProtectionOut(p *store.Protection) protectionOut {
-	return protectionOut{ID: p.ID, Repos: p.Repos, Ref: p.Ref, DenyForce: p.DenyForce, DenyDelete: p.DenyDelete, CreatedAt: ts(p.CreatedAt)}
+	return protectionOut{ID: p.ID, Repos: p.Repos, Ref: p.Ref, DenyForce: p.DenyForce, DenyDelete: p.DenyDelete, Pushers: p.Pushers, CreatedAt: ts(p.CreatedAt)}
 }
 
 func (s *Server) registerProtectAPI(h func(string, http.HandlerFunc)) {
@@ -50,10 +52,11 @@ func (s *Server) apiListProtections(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) apiCreateProtection(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Repos      string `json:"repos"`
-		Ref        string `json:"ref"`
-		DenyForce  *bool  `json:"deny_force"`
-		DenyDelete *bool  `json:"deny_delete"`
+		Repos      string   `json:"repos"`
+		Ref        string   `json:"ref"`
+		DenyForce  *bool    `json:"deny_force"`
+		DenyDelete *bool    `json:"deny_delete"`
+		Pushers    []string `json:"pushers"`
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, err)
@@ -78,8 +81,20 @@ func (s *Server) apiCreateProtection(w http.ResponseWriter, r *http.Request) {
 	if in.DenyDelete != nil {
 		p.DenyDelete = *in.DenyDelete
 	}
-	if !p.DenyForce && !p.DenyDelete {
-		s.fail(w, badRequest("a rule must refuse force-pushes, deletion or both"))
+	for _, who := range in.Pushers {
+		for _, w1 := range strings.Split(who, ",") {
+			if w1 = strings.TrimSpace(w1); w1 == "" {
+				continue
+			}
+			if _, err := path.Match(w1, ""); err != nil || strings.ContainsAny(w1, " \t\n") {
+				s.fail(w, badRequest("invalid pusher pattern %q (examples: user:alice, ci, ssh:*)", w1))
+				return
+			}
+			p.Pushers = append(p.Pushers, w1)
+		}
+	}
+	if !p.DenyForce && !p.DenyDelete && len(p.Pushers) == 0 {
+		s.fail(w, badRequest("a rule must refuse force-pushes, deletion, or limit who may push"))
 		return
 	}
 	if err := s.store.CreateProtection(r.Context(), p); err != nil {
@@ -115,6 +130,9 @@ func describeProtection(p *store.Protection) string {
 	}
 	if p.DenyDelete {
 		parts = append(parts, "no deletion")
+	}
+	if len(p.Pushers) > 0 {
+		parts = append(parts, "only "+strings.Join(p.Pushers, ", ")+" may push")
 	}
 	return strings.Join(parts, ", ")
 }

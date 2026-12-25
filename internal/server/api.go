@@ -983,6 +983,8 @@ type repoOut struct {
 	// Protected lists the protection rules that apply (single repository
 	// view only).
 	Protected []protectionOut `json:"protected,omitempty"`
+	// PushRules names the push rule sets that apply (single repository view).
+	PushRules []string `json:"push_rules,omitempty"`
 }
 
 // stateRank orders remote states from best to worst for repo aggregation.
@@ -1128,6 +1130,7 @@ func (s *Server) apiGetRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ro.Protected = s.protectionsFor(r, repo.Slug)
+	ro.PushRules = s.pushRulesFor(r, repo.Slug)
 	writeJSON(w, http.StatusOK, ro)
 }
 

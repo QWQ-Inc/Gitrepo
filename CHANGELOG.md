@@ -20,6 +20,9 @@
 
 ### 功能
 
+- 推送规则（`gr rules`，控制台"推送规则"页面）：在 Hub 上检查每次 push 的提交说明（必须匹配 / 不能匹配、Signed-off-by）、新建分支和标签的名称、作者和提交者邮箱、禁止的文件路径、密钥（私钥、凭据文件、`.env`、常见平台令牌）和文件大小。只检查 Hub 上还没有的提交，已有历史不受影响；不符合时整个 push 被拒绝，所有原因一次列出，并记入审计日志。镜像只会收到合规的提交，不需要在 GitHub、GitLab 上开付费的规则功能。控制台有常用模板（Conventional Commits、禁止密钥、分支命名、公司邮箱、DCO）。
+- `gr hooks install`：在开发者的仓库里装 `commit-msg` 和 `pre-push` 钩子，用 Hub 上同样的规则在提交和 push 前检查（规则从 `GET /api/repos/{org}/{name}/push-rules` 读取，用远端已有的 git 凭据，缓存 10 分钟）。`gr rules check` 手动检查。
+- 分支保护可以限定谁能推送（`gr protect add … --pushers 'ci,user:alice'`）：其他人即使有写权限，推送匹配的分支也会被拒绝。
 - 一键创建 GitHub App：控制台"平台凭据"页面填好名称和组织，跳到 GitHub 确认、选择安装的仓库后自动回来，App ID、私钥和安装 ID 自动保存为平台凭据（GitHub 的 App manifest 流程，支持 GitHub Enterprise Server）。没有完成安装的 App 可以在页面上继续安装；在 GitHub 上自己安装的，"验证"会自动找到。
 - 账户：控制台用用户名和密码登录。第一个账号在首次打开控制台时用 `GITREPO_ADMIN_TOKEN` 创建，是管理员；忘记密码时用同一个令牌重置。其他账号可以是管理员，也可以只有 read / write / create 权限并限定仓库。账号密码也能作为 git 的 HTTPS 凭据（不如令牌安全，CI 请继续用令牌）。密码用 bcrypt 保存，连续输错会被暂时锁定。`gr user`，控制台"账户"和"我的账户"页面；访问令牌页面分成 HTTP 访问令牌和 SSH 密钥。
 - 轮换访问令牌（`gr token rotate`，控制台"轮换"按钮）：生成新值，名称、权限和仓库范围不变；可以让旧值再用一段时间（最长 30 天，边缘节点同样生效），并显示旧值是否还有人在用，可以提前作废。

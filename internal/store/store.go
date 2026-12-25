@@ -415,6 +415,20 @@ CREATE TABLE users (
 	`
 ALTER TABLE targets ADD COLUMN app_slug TEXT NOT NULL DEFAULT '';
 `,
+	// 19: push rules (commit messages, names, authors, files) and who may
+	// push to a protected branch.
+	`
+ALTER TABLE protections ADD COLUMN pushers TEXT NOT NULL DEFAULT '';
+CREATE TABLE push_rules (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT    NOT NULL UNIQUE,
+  repos      TEXT    NOT NULL,
+  rules      TEXT    NOT NULL,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

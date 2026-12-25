@@ -336,6 +336,7 @@ const routes = [
   [/^#\/targets(?:\?.*)?$/, viewTargets],
   [/^#\/bindings$/, viewBindings],
   [/^#\/protect$/, viewProtect],
+  [/^#\/push-rules$/, viewPushRules],
   [/^#\/tokens$/, viewTokens],
   [/^#\/sso$/, viewSSO],
   [/^#\/users$/, viewUsers],
@@ -844,6 +845,8 @@ async function viewRepo(org, name, tab) {
     h('dt', {}, '默认分支'), h('dd', {}, repo.default_branch ? h('code', {}, repo.default_branch) : h('span', { class: 'muted' }, '（空仓库）')),
     (repo.protected || []).length ? [h('dt', {}, '受保护'), h('dd', {}, h('div', { class: 'rowflex' },
       repo.protected.map((p) => h('span', { class: 'badge' }, p.ref, ' · ', protectLabel(p))), h('a', { href: '#/protect' }, '管理')))] : null,
+    (repo.push_rules || []).length ? [h('dt', {}, '推送规则'), h('dd', {}, h('div', { class: 'rowflex' },
+      repo.push_rules.map((n) => h('span', { class: 'badge badge-info' }, n)), h('a', { href: '#/push-rules' }, '管理')))] : null,
     h('dt', {}, '添加远端'), h('dd', {}, copyable(`git remote add hub ${repo.clone_url}`))));
 
   // ---- tabs
@@ -1296,7 +1299,7 @@ async function viewBindings() {
 // ------------------------------------------------------------------ protect
 
 function protectLabel(p) {
-  return [p.deny_force ? '禁止强推' : '', p.deny_delete ? '禁止删除' : ''].filter(Boolean).join('、');
+  return [p.deny_force ? '禁止强推' : '', p.deny_delete ? '禁止删除' : '', (p.pushers || []).length ? '仅 ' + p.pushers.join('、') + ' 可推送' : ''].filter(Boolean).join('、');
 }
 
 async function viewProtect() {
@@ -1304,7 +1307,8 @@ async function viewProtect() {
   const rows = rules.map((p) => h('tr', {},
     h('td', {}, p.repos === '*' ? h('span', {}, '所有仓库 ', h('code', {}, '*')) : h('code', {}, p.repos)),
     h('td', {}, h('code', {}, p.ref)),
-    h('td', {}, h('div', { class: 'rowflex' }, p.deny_force ? h('span', { class: 'badge badge-info' }, '禁止强推') : null, p.deny_delete ? h('span', { class: 'badge badge-info' }, '禁止删除') : null)),
+    h('td', {}, h('div', { class: 'rowflex' }, p.deny_force ? h('span', { class: 'badge badge-info' }, '禁止强推') : null, p.deny_delete ? h('span', { class: 'badge badge-info' }, '禁止删除') : null,
+      (p.pushers || []).length ? h('span', { class: 'badge badge-warn' }, '仅 ', p.pushers.join('、'), ' 可推送') : null)),
     h('td', { class: 'actions' }, h('button', { class: 'btn btn-sm btn-danger-soft', type: 'button', onclick: action(async () => {
       if (!(await confirmDialog({ title: '取消保护', message: `取消对 ${p.repos} 中 ${p.ref} 的保护？`, ok: '取消保护', danger: true }))) return false;
       await api('DELETE', '/api/protections/' + p.id);
@@ -1315,18 +1319,133 @@ async function viewProtect() {
     fields: [
       field('仓库', h('input', { name: 'repos', value: '*', required: true }), null, '* 表示全部，也可以是 acme/* 或 acme/app'),
       field('分支', h('input', { name: 'ref', value: 'main', required: true }), null, '如 main、release/*；标签写 refs/tags/v*'),
-      h('div', { class: 'checks' }, check('deny_force', '禁止强推（改写历史）', true), check('deny_delete', '禁止删除', true))],
+      h('div', { class: 'checks' }, check('deny_force', '禁止强推（改写历史）', true), check('deny_delete', '禁止删除', true)),
+      field('只允许这些身份推送（可选）', h('input', { name: 'pushers', placeholder: 'user:alice, ci, ssh:*', autocomplete: 'off' }), 'wide',
+        '留空表示有写权限的都能推送。写令牌名（ci）、账户（user:alice）、SSH 密钥（ssh:laptop）或单点登录（sso:*），逗号分隔，可用 *')],
     submit: async (d) => {
-      await api('POST', '/api/protections', { repos: d.repos, ref: d.ref, deny_force: d.deny_force, deny_delete: d.deny_delete });
+      await api('POST', '/api/protections', { repos: d.repos, ref: d.ref, deny_force: d.deny_force, deny_delete: d.deny_delete, pushers: list(d.pushers) });
       rerender();
       return '已添加';
     },
   });
   fill(app, 
-    pageHead('分支保护', '受保护的分支在 Hub 上不能被强推或删除（HTTPS 和 SSH 都一样），镜像也就不会被改写；受保护的标签不能被移动或删除。', [addButton('添加规则', add)]),
+    pageHead('分支保护', '受保护的分支在 Hub 上不能被强推或删除（HTTPS 和 SSH 都一样），镜像也就不会被改写；受保护的标签不能被移动或删除。还可以限定只有哪些令牌或账户能推送。提交内容的检查见“推送规则”。', [addButton('添加规则', add)]),
     table(['仓库', '分支 / 标签', '规则', ''], rows,
       [h('div', { class: 'empty-title' }, '还没有规则'), h('div', {}, '例如保护所有仓库的 main：仓库 * ，分支 main。'), addButton('添加规则', add)]),
     h('p', { class: 'hint section' }, '* 不跨越 /。确实需要改写时（例如清除误提交的密钥），先删除对应规则，完成后再加回来；这些操作都记在审计日志里。'));
+}
+
+// --------------------------------------------------------------- push rules
+
+// Ready-made rule sets for the add dialog.
+const RULE_PRESETS = {
+  conventional: { label: 'Conventional Commits 提交说明', name: 'conventional',
+    rules: { message_regex: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\\([\\w./-]+\\))?!?: .+' } },
+  secrets: { label: '禁止提交密钥和二进制', name: 'no-secrets',
+    rules: { prevent_secrets: true, file_deny_regex: '\\.(exe|dll|so|dylib|jar|zip|tar\\.gz|7z|rar)$', max_file_size: 50 * 1048576 } },
+  branches: { label: '分支和标签命名', name: 'naming',
+    rules: { branch_regex: '^(main|master|develop|(feature|fix|hotfix|release|chore|docs)/[a-z0-9._-]+)$', tag_regex: '^v\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$' } },
+  company: { label: '只接受公司邮箱的提交', name: 'company-email', rules: { author_email_regex: '@example\\.com$' } },
+  dco: { label: 'DCO 签署（Signed-off-by）', name: 'dco', rules: { require_signoff: true } },
+};
+
+// ruleItems describes a rule set in words.
+function ruleItems(r) {
+  const re = (s) => h('code', {}, s);
+  return [
+    r.message_regex ? ['提交说明须匹配 ', re(r.message_regex), '（合并提交除外）'] : null,
+    r.message_deny_regex ? ['提交说明不得匹配 ', re(r.message_deny_regex)] : null,
+    r.require_signoff ? ['提交须有 Signed-off-by（git commit -s）'] : null,
+    r.branch_regex ? ['新建分支名须匹配 ', re(r.branch_regex)] : null,
+    r.tag_regex ? ['新建标签名须匹配 ', re(r.tag_regex)] : null,
+    r.author_email_regex ? ['作者和提交者邮箱须匹配 ', re(r.author_email_regex)] : null,
+    r.file_deny_regex ? ['禁止提交路径匹配 ', re(r.file_deny_regex), ' 的文件'] : null,
+    r.prevent_secrets ? ['禁止提交密钥：私钥、凭据文件、.env、常见平台令牌'] : null,
+    r.max_file_size ? ['单个文件不超过 ' + fmtSize(r.max_file_size)] : null,
+  ].filter(Boolean);
+}
+
+function pushRuleModal(existing) {
+  const r = existing ? existing.rules : {};
+  const inputs = {};
+  const text = (name, label, hint, placeholder) => field(label, inputs[name] = h('input', { name, value: r[name] || '', placeholder: placeholder || '', autocomplete: 'off', spellcheck: 'false', class: 'mono' }), 'wide', hint);
+  const presetSel = existing ? null : h('select', { class: 'input' }, h('option', { value: '' }, '从空白开始'),
+    Object.entries(RULE_PRESETS).map(([k, p]) => h('option', { value: k }, p.label)));
+  const fields = [
+    presetSel ? field('模板', presetSel, 'wide', '选一个常用模板填好下面的规则，再按需要修改') : null,
+    field('名称', inputs.name = h('input', { name: 'name', value: existing ? existing.name : '', required: true, disabled: Boolean(existing), autocomplete: 'off' }), null, '字母、数字、- _ .'),
+    field('仓库', h('input', { name: 'repos', value: existing ? existing.repos.join(', ') : '*', required: true }), null, '* 表示全部，也可以是 acme/*, acme/app'),
+    h('div', { class: 'form-sep wide' }, '提交'),
+    text('message_regex', '提交说明须匹配（正则）', '合并提交不检查', '^(feat|fix|docs|chore)(\\(.+\\))?: .+'),
+    text('message_deny_regex', '提交说明不得匹配（正则）', null, '(?i)\\bwip\\b'),
+    text('author_email_regex', '作者和提交者邮箱须匹配（正则）', null, '@example\\.com$'),
+    h('div', { class: 'checks wide' }, inputs.require_signoff = check('require_signoff', '提交须有 Signed-off-by（DCO）', Boolean(r.require_signoff))),
+    h('div', { class: 'form-sep wide' }, '分支和标签'),
+    text('branch_regex', '新建分支名须匹配（正则）', '只检查新建的分支，已有的分支不受影响', '^(main|feature/.+|fix/.+)$'),
+    text('tag_regex', '新建标签名须匹配（正则）', null, '^v\\d+\\.\\d+\\.\\d+$'),
+    h('div', { class: 'form-sep wide' }, '文件'),
+    text('file_deny_regex', '禁止的文件路径（正则）', null, '\\.(exe|dll|zip)$'),
+    h('div', { class: 'checks wide' }, inputs.prevent_secrets = check('prevent_secrets', '禁止提交密钥（私钥、凭据文件、.env、常见平台令牌）', Boolean(r.prevent_secrets))),
+    field('单个文件上限 MiB', inputs.max_file_size = h('input', { name: 'max_file_size', type: 'number', min: '0', step: 'any', value: r.max_file_size ? +(r.max_file_size / 1048576).toFixed(2) : '' }), null, '留空表示不限'),
+  ];
+  if (presetSel) presetSel.addEventListener('change', () => {
+    const p = RULE_PRESETS[presetSel.value];
+    if (!p) return;
+    if (!inputs.name.value) inputs.name.value = p.name;
+    for (const k of ['message_regex', 'message_deny_regex', 'author_email_regex', 'branch_regex', 'tag_regex', 'file_deny_regex']) inputs[k].value = p.rules[k] || '';
+    inputs.require_signoff.querySelector('input').checked = Boolean(p.rules.require_signoff);
+    inputs.prevent_secrets.querySelector('input').checked = Boolean(p.rules.prevent_secrets);
+    inputs.max_file_size.value = p.rules.max_file_size ? p.rules.max_file_size / 1048576 : '';
+  });
+  return formModal({
+    title: existing ? '编辑推送规则 ' + existing.name : '添加推送规则', submitText: existing ? '保存' : '添加', wide: true,
+    intro: '每次 push 到 Hub 都会检查，不符合的整个 push 被拒绝并列出原因。只检查 Hub 上还没有的新提交，已有的历史不受影响。正则使用 Go（RE2）语法。',
+    fields,
+    submit: async (d) => {
+      const rules = {
+        message_regex: d.message_regex, message_deny_regex: d.message_deny_regex, author_email_regex: d.author_email_regex,
+        branch_regex: d.branch_regex, tag_regex: d.tag_regex, file_deny_regex: d.file_deny_regex,
+        require_signoff: d.require_signoff, prevent_secrets: d.prevent_secrets,
+        max_file_size: d.max_file_size ? Math.round(Number(d.max_file_size) * 1048576) : 0,
+      };
+      const body = { repos: list(d.repos), rules };
+      if (existing) await api('PATCH', '/api/push-rules/' + encodeURIComponent(existing.name), body);
+      else await api('POST', '/api/push-rules', Object.assign({ name: d.name }, body));
+      rerender();
+      return existing ? '已保存' : '已添加';
+    },
+  });
+}
+
+async function viewPushRules() {
+  const rules = await api('GET', '/api/push-rules');
+  const add = () => pushRuleModal(null);
+  const cards = rules.map((r) => h('div', { class: 'card card-pad rule-card' + (r.enabled ? '' : ' is-off') },
+    h('div', { class: 'rule-head' },
+      h('div', { class: 'rule-title' }, h('strong', {}, r.name),
+        r.enabled ? h('span', { class: 'badge badge-ok' }, '生效中') : h('span', { class: 'badge' }, '已停用'),
+        h('span', { class: 'muted' }, r.repos.includes('*') ? '所有仓库' : r.repos.join('、'))),
+      h('div', { class: 'rowflex' },
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => pushRuleModal(r) }, '编辑'),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: action(async () => {
+          await api('PATCH', '/api/push-rules/' + encodeURIComponent(r.name), { enabled: !r.enabled });
+          rerender();
+        }, r.enabled ? '已停用' : '已启用') }, r.enabled ? '停用' : '启用'),
+        h('button', { class: 'btn btn-sm btn-danger-soft', type: 'button', onclick: action(async () => {
+          if (!(await confirmDialog({ title: '删除推送规则', message: `删除推送规则 ${r.name}？之后的 push 不再按它检查。`, ok: '删除', danger: true }))) return false;
+          await api('DELETE', '/api/push-rules/' + encodeURIComponent(r.name));
+          rerender();
+        }, '已删除') }, '删除'))),
+    h('ul', { class: 'rule-list' }, ruleItems(r.rules).map((parts) => h('li', {}, parts)))));
+  fill(app,
+    pageHead('推送规则', '每次 push 到 Hub 都按这些规则检查提交说明、分支和标签名、作者邮箱、文件和密钥；不符合的 push 会被拒绝，所以镜像（GitHub、GitLab 等）只会收到合规的提交，不需要在这些平台上开付费功能。', [addButton('添加规则', add)]),
+    rules.length ? h('div', { class: 'rule-cards' }, cards)
+      : h('div', { class: 'empty' }, h('div', { class: 'empty-title' }, '还没有推送规则'),
+        h('div', {}, '可以从模板开始：Conventional Commits、禁止提交密钥、分支命名、公司邮箱、DCO 签署。'), addButton('添加规则', add)),
+    section('在本地提前检查', null,
+      h('p', { class: 'hint' }, '开发者在自己的仓库里运行一次下面的命令，提交和 push 之前就会按同样的规则检查，问题当场就能看到，不用等 Hub 拒绝：'),
+      copyable('gr hooks install'),
+      h('p', { class: 'hint' }, '钩子从 Hub 读取规则（用这个远端的 git 凭据，缓存 10 分钟）。git push --no-verify 只能跳过本地检查，Hub 照样会检查。被拒绝的 push 都记在审计日志里。')));
 }
 
 // ------------------------------------------------------------------- tokens

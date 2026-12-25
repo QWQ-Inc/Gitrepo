@@ -23,6 +23,22 @@ type ProtectRule struct {
 	Ref        string `json:"ref"`
 	DenyForce  bool   `json:"deny_force"`
 	DenyDelete bool   `json:"deny_delete"`
+	// Pushers, when set, are the only identities that may update matching
+	// refs: patterns of principal names ("user:alice", "ci", "ssh:*").
+	Pushers []string `json:"pushers,omitempty"`
+}
+
+// MayPush reports whether pusher may update refs this rule matches.
+func (r ProtectRule) MayPush(pusher string) bool {
+	if len(r.Pushers) == 0 {
+		return true
+	}
+	for _, p := range r.Pushers {
+		if ok, _ := path.Match(p, pusher); ok || p == pusher {
+			return true
+		}
+	}
+	return false
 }
 
 // FullRefPattern turns a branch pattern into a ref pattern.
@@ -109,15 +125,29 @@ func defaultLastBackup(ref string) (string, bool, error) {
 // new value does not contain the old one (still kept as a backup):
 // otherwise a rule that allows deletion but not force-pushes could be
 // bypassed with two pushes.
-func checkProtected(rules []ProtectRule, updates []RefUpdate) []string {
+func checkProtected(rules []ProtectRule, updates []RefUpdate, pusher string) []string {
 	var problems []string
 	for _, u := range updates {
 		var force, del bool
+		var allowed []string
+		mayPush := true
 		for _, r := range rules {
 			if r.Matches(u.Ref) {
 				force = force || r.DenyForce
 				del = del || r.DenyDelete
+				if !r.MayPush(pusher) {
+					mayPush = false
+					allowed = append(allowed, r.Pushers...)
+				}
 			}
+		}
+		if !mayPush {
+			who := pusher
+			if who == "" {
+				who = "anonymous"
+			}
+			problems = append(problems, fmt.Sprintf("%s: protected on the hub; only %s may push to it (you are %s)", u.Ref, strings.Join(allowed, ", "), who))
+			continue
 		}
 		created, deleted := gitexec.IsZero(u.Old), gitexec.IsZero(u.New)
 		switch {

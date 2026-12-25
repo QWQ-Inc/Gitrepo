@@ -417,6 +417,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSSO(mux)
 	s.registerUserAPI(mux)
 	s.registerGitHubAppFlow(mux)
+	s.registerPushRuleAPI(mux)
 	mux.Handle("GET /ui/", webui.Handler("/ui/"))
 	mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
 	mux.Handle("GET /{$}", http.RedirectHandler("/ui/", http.StatusFound))

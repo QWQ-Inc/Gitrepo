@@ -28,6 +28,7 @@ import (
 	"github.com/qwq-inc/gitrepo/internal/githooks"
 	"github.com/qwq-inc/gitrepo/internal/lfs"
 	"github.com/qwq-inc/gitrepo/internal/provider"
+	"github.com/qwq-inc/gitrepo/internal/pushrules"
 	"github.com/qwq-inc/gitrepo/internal/registry"
 	"github.com/qwq-inc/gitrepo/internal/store"
 )
@@ -372,8 +373,42 @@ func (s *Server) GitEnv(ctx context.Context, repo *store.Repo, p *auth.Principal
 	if write {
 		env = append(env, githooks.EnvMaxFileSize+"="+strconv.FormatInt(s.maxFileSize(ctx, repo), 10))
 		env = append(env, githooks.EnvProtected+"="+s.protectionRules(ctx, repo.Slug))
+		env = append(env, githooks.EnvPushRules+"="+s.pushRuleSets(ctx, repo.Slug))
 	}
 	return env
+}
+
+// pushRuleSets is the JSON list of push rule sets that apply to slug, for
+// the pre-receive hook ("unavailable" refuses the push when they cannot be
+// loaded).
+func (s *Server) pushRuleSets(ctx context.Context, slug string) string {
+	sets, err := PushRuleSets(ctx, s.Store, slug)
+	if err != nil {
+		s.Log.Error("load push rules", "repo", slug, "err", err)
+		return "unavailable"
+	}
+	b, _ := json.Marshal(sets)
+	return string(b)
+}
+
+// PushRuleSets returns the enabled push rule sets that apply to slug.
+func PushRuleSets(ctx context.Context, st *store.Store, slug string) ([]pushrules.Set, error) {
+	all, err := st.ListPushRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sets := []pushrules.Set{}
+	for _, r := range all {
+		if !r.Enabled || !auth.MatchRepo(r.Repos, slug) {
+			continue
+		}
+		var rules pushrules.Rules
+		if err := json.Unmarshal([]byte(r.Rules), &rules); err != nil {
+			return nil, fmt.Errorf("push rule %s: %w", r.Name, err)
+		}
+		sets = append(sets, pushrules.Set{Name: r.Name, Rules: rules})
+	}
+	return sets, nil
 }
 
 // protectionRules is the JSON list of protection rules that apply to slug,
@@ -388,7 +423,7 @@ func (s *Server) protectionRules(ctx context.Context, slug string) string {
 	rules := []githooks.ProtectRule{}
 	for _, p := range all {
 		if auth.MatchRepo([]string{p.Repos}, slug) {
-			rules = append(rules, githooks.ProtectRule{Ref: p.Ref, DenyForce: p.DenyForce, DenyDelete: p.DenyDelete})
+			rules = append(rules, githooks.ProtectRule{Ref: p.Ref, DenyForce: p.DenyForce, DenyDelete: p.DenyDelete, Pushers: p.Pushers})
 		}
 	}
 	b, _ := json.Marshal(rules)

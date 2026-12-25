@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/qwq-inc/gitrepo/internal/gitexec"
 	"github.com/qwq-inc/gitrepo/internal/lfs"
+	"github.com/qwq-inc/gitrepo/internal/pushrules"
 )
 
 // Environment passed from the server to hooks (through git http-backend).
@@ -120,7 +122,9 @@ func gitBin() string {
 
 // PreReceive enforces hub policy before any ref is updated:
 //   - only refs/heads/* and refs/tags/* may be pushed;
-//   - protected refs (GITREPO_PROTECTED) are not deleted or rewritten;
+//   - protected refs (GITREPO_PROTECTED) are not deleted or rewritten, and
+//     only their allowed pushers update them;
+//   - new commits and files follow the push rules (GITREPO_PUSH_RULES);
 //   - no new blob may exceed GITREPO_MAX_FILE_SIZE (the strictest limit of
 //     all remotes), so a push the hub accepts will not be rejected later by
 //     e.g. GitHub's 100 MiB limit.
@@ -133,7 +137,7 @@ func PreReceive(stdin io.Reader, stderr io.Writer) int {
 		say(stderr, "cannot read updates: %v", err)
 		return 1
 	}
-	var problems []string
+	var problems, hints []string
 	var tips []string
 	for _, u := range updates {
 		if !strings.HasPrefix(u.Ref, "refs/heads/") && !strings.HasPrefix(u.Ref, "refs/tags/") {
@@ -150,9 +154,35 @@ func PreReceive(stdin io.Reader, stderr io.Writer) int {
 			say(stderr, "cannot read the protection rules: %v", err)
 			return 1
 		}
-		if p := checkProtected(rules, updates); len(p) > 0 {
+		if p := checkProtected(rules, updates, os.Getenv("REMOTE_USER")); len(p) > 0 {
 			problems = append(problems, p...)
-			problems = append(problems, "an administrator can lift the rule (gr protect rm) if this is really intended; overwritten history is kept under refs/backup/")
+			hints = append(hints, "an administrator can lift the rule (gr protect rm) if this is really intended; overwritten history is kept under refs/backup/")
+		}
+	}
+	// Push rules are checked even when something else is wrong, so the
+	// pusher sees every reason at once.
+	{
+		sets, err := pushRulesFromEnv()
+		if err != nil {
+			say(stderr, "cannot read the push rules: %v", err)
+			return 1
+		}
+		if len(sets) > 0 {
+			ups := make([]pushrules.Update, 0, len(updates))
+			for _, u := range updates {
+				ups = append(ups, pushrules.Update{Ref: u.Ref, Old: u.Old, New: u.New})
+			}
+			// Commits and files the hub's published branches and tags
+			// already have were accepted before (perhaps before the rule).
+			p, err := pushrules.Check(context.Background(), sets, pushrules.Push{Git: gitBin(), Updates: ups, Exclude: []string{"--branches", "--tags"}})
+			if err != nil {
+				say(stderr, "cannot check the push rules: %v", err)
+				return 1
+			}
+			if len(p) > 0 {
+				problems = append(problems, p...)
+				hints = append(hints, "push rules: fix the commits (git commit --amend, git rebase -i) and push again; `gr hooks install` checks them before you commit and push")
+			}
 		}
 	}
 	maxSize, _ := strconv.ParseInt(os.Getenv(EnvMaxFileSize), 10, 64)
@@ -181,9 +211,57 @@ func PreReceive(stdin io.Reader, stderr io.Writer) int {
 		for _, p := range problems {
 			say(stderr, "  %s", p)
 		}
+		for _, h := range hints {
+			say(stderr, "%s", h)
+		}
+		reportRejected(updates, problems)
 		return 1
 	}
 	return 0
+}
+
+// EnvPushRules carries the push rule sets that apply to the repository
+// (JSON list of pushrules.Set). An invalid value refuses every push.
+const EnvPushRules = "GITREPO_PUSH_RULES"
+
+func pushRulesFromEnv() ([]pushrules.Set, error) {
+	raw := os.Getenv(EnvPushRules)
+	if raw == "" {
+		return nil, nil
+	}
+	var sets []pushrules.Set
+	if err := json.Unmarshal([]byte(raw), &sets); err != nil {
+		return nil, errors.New("the server could not load them; try again later")
+	}
+	return sets, nil
+}
+
+// RejectedRequest tells the server about a refused push (for the audit log).
+type RejectedRequest struct {
+	Token      string      `json:"token"`
+	Repo       string      `json:"repo"`
+	Updates    []RefUpdate `json:"updates"`
+	Pusher     string      `json:"pusher"`
+	Transport  string      `json:"transport,omitempty"`
+	ClientAddr string      `json:"client_addr,omitempty"`
+	Problems   []string    `json:"problems"`
+}
+
+// reportRejected records a refused push, best effort: the client already
+// has the reasons, and the push is refused either way.
+func reportRejected(updates []RefUpdate, problems []string) {
+	if os.Getenv(EnvSocket) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resp, err := post(ctx, "/internal/push-rejected", RejectedRequest{
+		Token: os.Getenv(EnvHookToken), Repo: os.Getenv(EnvRepo), Updates: updates, Pusher: os.Getenv("REMOTE_USER"),
+		Transport: os.Getenv(EnvTransport), ClientAddr: os.Getenv(EnvClientAddr), Problems: problems,
+	})
+	if err == nil {
+		resp.Body.Close()
+	}
 }
 
 // blobRef is a new blob small enough to be an LFS pointer.

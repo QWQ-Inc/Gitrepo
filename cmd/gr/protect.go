@@ -9,11 +9,12 @@ import (
 )
 
 type protection struct {
-	ID         int64  `json:"id"`
-	Repos      string `json:"repos"`
-	Ref        string `json:"ref"`
-	DenyForce  bool   `json:"deny_force"`
-	DenyDelete bool   `json:"deny_delete"`
+	ID         int64    `json:"id"`
+	Repos      string   `json:"repos"`
+	Ref        string   `json:"ref"`
+	DenyForce  bool     `json:"deny_force"`
+	DenyDelete bool     `json:"deny_delete"`
+	Pushers    []string `json:"pushers,omitempty"`
 }
 
 func (p protection) rules() string {
@@ -24,12 +25,16 @@ func (p protection) rules() string {
 	if p.DenyDelete {
 		r = append(r, "no deletion")
 	}
+	if len(p.Pushers) > 0 {
+		r = append(r, "only "+strings.Join(p.Pushers, ", ")+" may push")
+	}
 	return strings.Join(r, ", ")
 }
 
 func protectCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "protect", Short: "Protect branches and tags on the hub from force-pushes and deletion"}
 	var allowForce, allowDelete bool
+	var pushers string
 	add := &cobra.Command{
 		Use:   "add REPOS BRANCH",
 		Short: "Protect a branch (or pattern) in the matching repositories",
@@ -40,16 +45,20 @@ SSH alike.
 REPOS is a repository or pattern (acme/app, acme/*, '*'). BRANCH is a
 branch name or pattern (main, release/*); for tags use the full name
 (refs/tags/v*), which also keeps tags from being moved. As in shell
-globs, * does not match across "/".`,
+globs, * does not match across "/".
+
+--pushers limits who may push to it at all: token names (ci), accounts
+(user:alice), SSH keys (ssh:laptop) or sign-ins (sso:*), with * patterns.`,
 		Example: `  gr protect add '*' main
   gr protect add 'acme/*' 'release/*'
   gr protect add acme/app 'refs/tags/v*'
-  gr protect add acme/app develop --allow-delete   # only refuse force-pushes`,
+  gr protect add acme/app develop --allow-delete   # only refuse force-pushes
+  gr protect add 'acme/*' main --pushers 'user:alice,ci'   # and only alice and ci may push`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			var p protection
 			if err := call(http.MethodPost, "/api/protections", map[string]any{
-				"repos": args[0], "ref": args[1], "deny_force": !allowForce, "deny_delete": !allowDelete,
+				"repos": args[0], "ref": args[1], "deny_force": !allowForce, "deny_delete": !allowDelete, "pushers": splitNonEmpty(pushers),
 			}, &p); err != nil {
 				return err
 			}
@@ -62,6 +71,7 @@ globs, * does not match across "/".`,
 	}
 	add.Flags().BoolVar(&allowForce, "allow-force", false, "only refuse deletion")
 	add.Flags().BoolVar(&allowDelete, "allow-delete", false, "only refuse force-pushes")
+	add.Flags().StringVar(&pushers, "pushers", "", "only these identities may push (comma-separated patterns: user:alice, ci, ssh:*)")
 	list := &cobra.Command{
 		Use: "list", Aliases: []string{"ls"}, Short: "List protection rules", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {

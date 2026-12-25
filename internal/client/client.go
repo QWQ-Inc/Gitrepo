@@ -187,10 +187,12 @@ type Repo struct {
 	CreatedAt     *time.Time `json:"created_at"`
 	Remotes       []Remote   `json:"remotes"`
 	Protected     []struct {
-		Ref        string `json:"ref"`
-		DenyForce  bool   `json:"deny_force"`
-		DenyDelete bool   `json:"deny_delete"`
+		Ref        string   `json:"ref"`
+		DenyForce  bool     `json:"deny_force"`
+		DenyDelete bool     `json:"deny_delete"`
+		Pushers    []string `json:"pushers,omitempty"`
 	} `json:"protected,omitempty"`
+	PushRules []string `json:"push_rules,omitempty"`
 }
 
 type Event struct {
