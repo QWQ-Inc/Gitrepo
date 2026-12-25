@@ -69,6 +69,9 @@ type Server struct {
 	Upstream string
 	// Edge is the edge node's replica (nil on the hub).
 	Edge Replica
+	// StubsDir holds the stand-in repositories of pull addresses that
+	// wait for approval.
+	StubsDir string
 }
 
 // Replica is what the Git server needs from an edge node's replica.
@@ -94,6 +97,10 @@ const (
 )
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, PullPrefix) {
+		s.servePull(w, r)
+		return
+	}
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 3)
 	if len(parts) < 3 {
 		http.NotFound(w, r)
@@ -347,6 +354,11 @@ func (s *Server) Access(ctx context.Context, slug string, p *auth.Principal, wri
 // wiring and push policy. Configuration must be passed in one call: git
 // reads a single GIT_CONFIG_COUNT.
 func (s *Server) GitEnv(ctx context.Context, repo *store.Repo, p *auth.Principal, write bool, extraConfig ...string) []string {
+	return s.gitEnv(ctx, repo, p, write, !write, extraConfig...)
+}
+
+// gitEnv is GitEnv; bundles advertises the bundle-uri to readers.
+func (s *Server) gitEnv(ctx context.Context, repo *store.Repo, p *auth.Principal, write, bundles bool, extraConfig ...string) []string {
 	env := []string{
 		"HOME=" + s.HomeDir,
 		"XDG_CONFIG_HOME=" + s.HomeDir,
@@ -356,7 +368,7 @@ func (s *Server) GitEnv(ctx context.Context, repo *store.Repo, p *auth.Principal
 		githooks.EnvGit + "=" + s.GitBin,
 		githooks.EnvWait + "=" + strconv.FormatInt(s.PostReceiveWait.Milliseconds(), 10),
 	}
-	if !write {
+	if bundles {
 		extraConfig = append(extraConfig, s.bundleConfig(repo)...)
 	}
 	env = append(env, gitConfigEnv(append([]string{

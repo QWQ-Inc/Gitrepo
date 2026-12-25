@@ -62,6 +62,7 @@ docker run -d --name gitrepo -p 8080:8080 -p 2222:2222 -v gitrepo-data:/data \
 | 数据盘 | 挂到 `/data`，只能单副本 | 仓库和数据库都在容器里，重启或重新部署后全部丢失 |
 | 端口 | HTTP 8080；用 SSH 时另开 2222，并设 `GITREPO_SSH_LISTEN=:2222` | 平台不知道把流量转到哪个端口 |
 | 健康检查 | HTTP `GET /healthz`，端口 8080 | 实例还没启动好就开始接收请求 |
+| `GITREPO_TRUSTED_PROXIES`（可选） | 平台网关的地址或网段，逗号分隔，如 `10.0.0.0/8` | 审计日志和拉取地址看到的来源 IP 都是网关的，不是客户端的 |
 
 部署完运行 `gr doctor`（`GITREPO_URL` 设为对外地址，`GITREPO_TOKEN` 设为管理令牌），检查对外地址、数据盘和工具是否都正常。
 
@@ -498,6 +499,38 @@ gr deploy list acme/app                  # 最近一次投递的提交、状态�
 - **控制台**：仓库页的"部署"标签可以添加、编辑、立即部署，并查看最近一次投递的结果。
 - 地址、令牌和密钥都加密保存。删除镜像时，等待它的部署钩子一并删除。
 
+## 免凭据拉取地址
+
+有的部署平台只能填一个 git 地址，不支持令牌、用户名密码或 SSH 密钥。私有仓库可以给它一个免凭据拉取地址：
+
+```bash
+gr pull-url create acme/web --branch main --note 'StackEnigma 生产环境'
+#   https://git.example.com/-/pull/mw3pbhpdea33oejuag33h4uik5e64rug/acme/web.git   （只显示这一次）
+```
+
+1. 把这个地址填到部署平台，部署一次。
+2. 这时地址还没有授权，平台拿到的只是一个说明文件 `GITREPO-AUTHORIZE.md`，里面和提交说明里都有确认码（形如 `6QX2-94DX`）。确认码同时记在服务日志里，控制台上也能看到。
+3. 在控制台仓库页的"部署"标签里，这个地址显示为"等待授权"，并列出拉取过它的来源（IP 和客户端）。确认是你的平台后点"授权"：输入确认码，确认仓库和分支；用账号密码登录的，还要再输入一次密码。命令行用 `gr pull-url approve 1 --code 6QX2-94DX`。
+4. 再部署一次，平台就拿到了仓库内容。
+
+```bash
+gr pull-url list acme/web
+gr pull-url set 1 --branch main --branch release   # 改提供的分支
+gr pull-url set 1 --tags                           # 同时提供标签
+gr pull-url set 1 --allow-ip 203.0.113.0/24        # 只允许这个网段
+gr pull-url set 1 --disable                        # 暂停，之后 --enable 恢复
+gr pull-url rm 1                                   # 删除，地址立即失效
+```
+
+- **地址就是密钥**：地址里的随机部分（160 位）就是凭据，Gitrepo 只保存它的哈希。请像令牌一样保管；泄露了就删除，再建一个新的。授权这一步确认的是"平台确实拉到了这个地址、来源是你认识的"，不能代替地址本身的保密。
+- **只读，只给选中的分支**：不能 push。没选的分支和标签不会出现在引用列表里，也不能按提交 ID 拉取：拉取地址固定使用 git 协议 v0，因为在 v2 里客户端可以按 ID 拉取任何对象，包括隐藏分支上的提交。默认分支不在所选分支里时，平台要指定分支名。
+- **Git LFS**：可以下载 LFS 文件，不能上传。
+- **来源限制**：可以限定只允许一个 IP 或网段。部署平台的出口 IP 常会变化，所以默认不限。Gitrepo 在反向代理或平台网关后面时，要先设置 `trusted_proxies`（或 `GITREPO_TRUSTED_PROXIES`），否则看到的来源都是网关的地址。
+- **确认码**：24 小时内有效，过期后再拉取一次会生成新的。授权前最多记录 10 个不同的来源；出现不认识的来源时，说明地址可能已经泄露，请删除它。
+- **审计**：创建、授权（含授权前拉取过的来源）、修改和删除都记在审计日志里。
+- 只在 Hub 上提供，边缘节点上没有拉取地址。
+- 平台支持令牌（地址里带 `x:<令牌>@`）或 SSH 密钥时，用那两种方式更方便，权限也可以按令牌管理。拉取地址是给不支持它们的平台的备选。
+
 ## 策略
 
 在 Hub 的 pre-receive 阶段执行：
@@ -654,6 +687,7 @@ gr backup  list|restore|purge            被覆盖历史的隐藏备份
 gr protect add|list|rm                   分支保护：禁止强推和删除，限定谁能推送
 gr rules   add|set|list|rm|check         推送规则：提交说明、分支和标签名、作者邮箱、文件、密钥
 gr hooks   install                       在本地仓库装钩子，提交和 push 前按 Hub 的推送规则检查
+gr pull-url create|list|approve|set|rm   免凭据拉取地址：给只能填 git 地址的部署平台用，授权后只读
 gr audit   [--repo] [--actor] [--action] 审计日志
 gr release create|edit|upload|remove-file|publish|list|show|download|rm  发布到所有镜像的 Release
 gr doctor                                部署自检：工具、public_url、磁盘、各平台凭据、镜像、边缘节点
@@ -678,6 +712,9 @@ gr deploy  add|set|list|trigger|rm       部署钩子：分支有新提交时通
 | GET/POST | `/api/protections`，DELETE `/api/protections/{id}` | 分支保护，`{"repos":"acme/*","ref":"main","deny_force":true,"deny_delete":true,"pushers":["ci"]}` |
 | GET/POST | `/api/push-rules`，GET/PATCH/DELETE `/api/push-rules/{name}` | 推送规则，`{"name":"conv","repos":["acme/*"],"rules":{"message_regex":"…","prevent_secrets":true,"max_file_size":10485760},"enabled":true}` |
 | GET | `/api/repos/{org}/{name}/push-rules` | 适用于这个仓库的推送规则（对仓库有读权限即可，`gr hooks install` 用它） |
+| GET/POST | `/api/repos/{org}/{name}/pull-links`，GET `/api/pull-links` | 免凭据拉取地址，`{"note":"…","branches":["main"],"tags":false}`；创建时返回一次 `url` |
+| POST | `/api/pull-links/{id}/approve` | 授权，`{"code":"6QX2-94DX","repo":"acme/web","branches":["main"],"allowed_ip":"","password":"…"}`（账号登录时要 `password`） |
+| PATCH/DELETE | `/api/pull-links/{id}` | 修改 `note`、`branches`、`tags`、`allowed_ip`、`enabled`，或删除 |
 | GET/POST | `/api/repos` | 列出 / 登记仓库 |
 | GET/DELETE | `/api/repos/{org}/{name}` | 状态详情 / 注销（数据移入 trash） |
 | PATCH | `/api/repos/{org}/{name}` | 修改可见性 `{"visibility":"private"}`，同时修改跟随仓库的镜像，返回各镜像的结果 |

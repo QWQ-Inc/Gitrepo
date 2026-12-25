@@ -229,7 +229,10 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) (*Server, error) {
 		Git:             s.git,
 		TrustedProxies:  cfg.TrustedProxyPrefixes(),
 		Gate:            gate,
+		StubsDir:        filepath.Join(cfg.TmpDir(), "pull-stubs"),
 	}
+	// Stand-ins are rebuilt on demand (their codes are in the database).
+	os.RemoveAll(s.gitsrv.StubsDir)
 	if cfg.Bundles.Enabled {
 		s.bundles = &bundles.Manager{Dir: cfg.BundlesDir(), Git: s.git, Interval: cfg.Bundles.Interval.D(), MinSize: int64(cfg.Bundles.MinSize), Log: log}
 		s.gitsrv.Bundles = s.bundles
@@ -418,6 +421,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerUserAPI(mux)
 	s.registerGitHubAppFlow(mux)
 	s.registerPushRuleAPI(mux)
+	s.registerPullLinkAPI(mux)
 	mux.Handle("GET /ui/", webui.Handler("/ui/"))
 	mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
 	mux.Handle("GET /{$}", http.RedirectHandler("/ui/", http.StatusFound))

@@ -22,12 +22,20 @@ policy:
   max_file_size: 50MiB
 `), 0o644)
 	t.Setenv("GITREPO_LISTEN", ":9100")
+	t.Setenv("GITREPO_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.1")
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Listen != ":9100" {
 		t.Errorf("env override: listen = %s", cfg.Listen)
+	}
+	if p := cfg.TrustedProxyPrefixes(); len(p) != 2 || p[0].String() != "10.0.0.0/8" || p[1].String() != "192.0.2.1/32" {
+		t.Errorf("trusted proxies from the environment: %v", p)
+	}
+	t.Setenv("GITREPO_TRUSTED_PROXIES", "not-an-address")
+	if _, err := Load(path); err == nil {
+		t.Error("a bad trusted proxy was accepted")
 	}
 	if cfg.PublicURL != "https://git.example.com" {
 		t.Errorf("public_url = %s", cfg.PublicURL)

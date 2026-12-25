@@ -230,6 +230,7 @@ body.logged-out .main { background: none; }
   color: var(--ok-strong);
 }
 .steps li.done > .step-text { color: var(--text-muted); }
+.pull-steps { margin-top: 16px; color: var(--text-muted); }
 
 /* --------------------------------------------------------------- tables */
 .table td { overflow-wrap: anywhere; }

@@ -429,6 +429,30 @@ CREATE TABLE push_rules (
   updated_at INTEGER NOT NULL
 );
 `,
+	// 20: credential-free pull addresses (for deploy platforms that can
+	// only clone a URL), activated by an approval.
+	`
+CREATE TABLE pull_links (
+  id           INTEGER PRIMARY KEY,
+  repo_id      INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  secret_hash  TEXT    NOT NULL UNIQUE,
+  note         TEXT    NOT NULL DEFAULT '',
+  branches     TEXT    NOT NULL DEFAULT '',
+  tags         INTEGER NOT NULL DEFAULT 0,
+  allowed_ip   TEXT    NOT NULL DEFAULT '',
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  code         TEXT    NOT NULL DEFAULT '',
+  code_at      INTEGER NOT NULL DEFAULT 0,
+  requests     TEXT    NOT NULL DEFAULT '[]',
+  approved_at  INTEGER NOT NULL DEFAULT 0,
+  approved_by  TEXT    NOT NULL DEFAULT '',
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  last_ip      TEXT    NOT NULL DEFAULT '',
+  created_by   TEXT    NOT NULL DEFAULT '',
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX pull_links_repo ON pull_links(repo_id);
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

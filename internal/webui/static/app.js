@@ -700,8 +700,8 @@ const REPO_TABS = [['mirrors', '镜像'], ['releases', 'Release'], ['deploy', '�
 async function viewRepo(org, name, tab) {
   const slug = org + '/' + name;
   const base = '/api/repos/' + enc(org) + '/' + enc(name);
-  const [repo, runs, targets, backups, audit, releases, deployHooks] = await Promise.all([api('GET', base), api('GET', base + '/runs?limit=30'), api('GET', '/api/targets'), api('GET', base + '/backups'),
-    api('GET', '/api/audit?limit=10&repo=' + enc(slug)), api('GET', base + '/releases'), api('GET', base + '/deploy-hooks')]);
+  const [repo, runs, targets, backups, audit, releases, deployHooks, pullLinks] = await Promise.all([api('GET', base), api('GET', base + '/runs?limit=30'), api('GET', '/api/targets'), api('GET', base + '/backups'),
+    api('GET', '/api/audit?limit=10&repo=' + enc(slug)), api('GET', base + '/releases'), api('GET', base + '/deploy-hooks'), api('GET', base + '/pull-links')]);
 
   const syncNow = (overwrite) => action(async () => {
     if (overwrite && !(await confirmDialog({ title: '以 Hub 为准覆盖分叉', message: '以 Hub 为准覆盖所有分叉的镜像 ref？\n被覆盖的镜像内容会先备份到 Hub 的 refs/backup/ 下。', ok: '覆盖', danger: true }))) return false;
@@ -826,6 +826,25 @@ async function viewRepo(org, name, tab) {
         }, '已删除') }, '删除')));
   });
 
+  // ---- credential-free pull addresses
+  const pullRows = pullLinks.map((l) => h('tr', {},
+    h('td', {}, h('div', { class: 'cell-title' }, l.note || '拉取地址 #' + l.id), h('div', { class: 'cell-sub' }, '#' + l.id + ' · 创建于 ' + fmtDay(l.created_at))),
+    h('td', {}, PULL_BADGE[l.state](l)),
+    h('td', {}, l.branches.length ? l.branches.map((b) => [h('code', {}, b), ' ']) : '全部分支', l.tags ? h('div', { class: 'cell-sub' }, '含标签') : null),
+    h('td', {}, l.allowed_ip ? h('code', {}, l.allowed_ip) : h('span', { class: 'faint' }, '不限')),
+    h('td', {}, l.state === 'pending' ? h('span', {}, (l.requests || []).length + ' 个来源拉取过')
+      : l.last_used_at ? [h('div', {}, ago(l.last_used_at)), h('div', { class: 'cell-sub mono' }, l.last_ip)] : h('span', { class: 'faint' }, '从未')),
+    h('td', { class: 'actions' },
+      l.state === 'pending' ? h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => approvePullModal(slug, l) }, '授权') : null,
+      l.state !== 'pending' && l.state !== 'waiting' ? [
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => editPullModal(slug, l) }, '编辑'),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: action(async () => { await api('PATCH', '/api/pull-links/' + l.id, { enabled: !l.enabled }); rerender(); }, l.enabled ? '已停用' : '已启用') }, l.enabled ? '停用' : '启用')] : null,
+      h('button', { class: 'btn btn-sm btn-danger-soft', type: 'button', onclick: action(async () => {
+        if (!(await confirmDialog({ title: '删除拉取地址', message: `删除拉取地址 #${l.id}？这个地址立即失效，用它的部署平台将无法再拉取。`, ok: '删除', danger: true }))) return false;
+        await api('DELETE', '/api/pull-links/' + l.id);
+        rerender();
+      }, '已删除') }, '删除'))));
+
   // ---- info card
   const toggleVisibility = action(async () => {
     const next = repo.visibility === 'public' ? 'private' : 'public';
@@ -862,7 +881,13 @@ async function viewRepo(org, name, tab) {
       [addButton('添加部署钩子', () => deployModal(base, repo), false)]),
       table(['部署钩子', '分支', '状态', '最近投递', ''], deployRows,
         [h('div', { class: 'empty-title' }, '还没有部署钩子'), h('div', {}, '在 StackEnigma 服务的“部署钩子”里新建一个，把地址和密钥填到这里，push 后就会自动部署。'),
-          addButton('添加部署钩子', () => deployModal(base, repo))])],
+          addButton('添加部署钩子', () => deployModal(base, repo))]),
+      section('免凭据拉取地址', [addButton('新建拉取地址', () => createPullModal(base, repo), false)],
+        h('p', { class: 'hint' }, '给只能填一个 git 地址、不支持令牌、密码或 SSH 密钥的部署平台用。地址本身就是密钥，请像令牌一样保管。',
+          '新地址在你授权之前不提供仓库内容：部署平台第一次拉取时拿到一个说明文件 GITREPO-AUTHORIZE.md，里面有确认码；在这里点“授权”，输入确认码、确认分支，就能正常拉取了（只读）。'),
+        table(['地址', '状态', '提供', '来源限制', '最近拉取', ''], pullRows,
+          [h('div', { class: 'empty-title' }, '还没有拉取地址'), h('div', {}, '部署平台支持令牌或 SSH 密钥时，用那两种方式更方便；不支持时再用这个。'),
+            addButton('新建拉取地址', () => createPullModal(base, repo))]))],
     backups: () => [toolbar('被强推覆盖、删除或导入替换的历史会在 Hub 上隐藏保留一段时间（默认 30 天），clone 看不到。泄露了密钥时，请轮换密钥并清除备份。'),
       table(['时间', '来源', '原 ref', '提交', '说明', '到期', ''], backupRows, '没有备份。')],
     runs: () => [table(['时间', '镜像', '触发', '结果', '变更', '耗时', '错误'], runRows, '暂无记录。')],
@@ -876,7 +901,7 @@ async function viewRepo(org, name, tab) {
         location.hash = '#/';
       }, '已注销') }, '注销仓库')))],
   };
-  const counts = { mirrors: repo.remotes.length, releases: releases.length, deploy: deployHooks.length, backups: backups.length };
+  const counts = { mirrors: repo.remotes.length, releases: releases.length, deploy: deployHooks.length + pullLinks.length, backups: backups.length };
   let current = panels[tab] ? tab : 'mirrors';
   const panel = h('div', { class: 'tab-panel' });
   const bar = h('div', { class: 'tabnav-bar', role: 'tablist' });
@@ -1333,6 +1358,85 @@ async function viewProtect() {
     table(['仓库', '分支 / 标签', '规则', ''], rows,
       [h('div', { class: 'empty-title' }, '还没有规则'), h('div', {}, '例如保护所有仓库的 main：仓库 * ，分支 main。'), addButton('添加规则', add)]),
     h('p', { class: 'hint section' }, '* 不跨越 /。确实需要改写时（例如清除误提交的密钥），先删除对应规则，完成后再加回来；这些操作都记在审计日志里。'));
+}
+
+// ------------------------------------------------------- pull addresses
+
+const PULL_BADGE = {
+  waiting: () => badge('pending', '等待首次拉取'),
+  pending: () => badge('waiting', '等待授权'),
+  active: () => badge('synced', '已授权'),
+  disabled: () => badge('paused', '已停用'),
+};
+
+function createPullModal(base, repo) {
+  return formModal({
+    title: '新建免凭据拉取地址', submitText: '新建',
+    intro: '地址只显示一次。部署平台第一次拉取时会拿到一个带确认码的说明文件；你用确认码授权之后，它才能拿到仓库内容。',
+    fields: [
+      field('备注', h('input', { name: 'note', placeholder: '例如 StackEnigma 生产环境', maxlength: '200' }), 'wide'),
+      field('分支', h('input', { name: 'branches', value: repo.default_branch || 'main', autocomplete: 'off' }), 'wide', '逗号分隔；留空表示全部分支。授权时还可以改'),
+      h('div', { class: 'checks wide' }, check('tags', '同时提供标签', false))],
+    submit: async (d) => {
+      const l = await api('POST', base + '/pull-links', { note: d.note, branches: list(d.branches), tags: d.tags });
+      rerender();
+      let close = null;
+      close = openModal({
+        title: '拉取地址已创建',
+        body: [h('p', {}, '只显示这一次，请现在复制，填到部署平台的仓库地址里：'), h('div', { class: 'secret' }, l.url),
+          h('div', { class: 'rowflex' }, h('button', { class: 'btn btn-sm', type: 'button', onclick: () => copyText(l.url) }, icon('copy', 15), '复制地址')),
+          h('ol', { class: 'steps pull-steps' },
+            h('li', {}, '在部署平台填上这个地址，部署一次。'),
+            h('li', {}, '平台拿到的是一个说明文件 GITREPO-AUTHORIZE.md，提交说明里也有确认码，形如 ABCD-2345。'),
+            h('li', {}, '回到这里，在这个地址旁点“授权”，输入确认码。'),
+            h('li', {}, '再部署一次，平台就会拿到仓库内容。'))],
+        foot: [h('button', { class: 'btn btn-primary', type: 'button', onclick: () => close() }, '好的')],
+      });
+      return false;
+    },
+  });
+}
+
+function approvePullModal(slug, l) {
+  const reqs = l.requests || [];
+  const codeInput = h('input', { name: 'code', required: true, autocomplete: 'off', spellcheck: 'false', placeholder: 'ABCD-2345', class: 'mono' });
+  const reveal = h('button', { class: 'link-button', type: 'button', onclick: () => { codeInput.value = l.code; reveal.replaceWith(h('span', {}, '已填入')); } }, '直接显示确认码');
+  return formModal({
+    title: '授权拉取地址 #' + l.id, submitText: '授权', wide: true,
+    intro: '确认这些拉取来自你的部署平台。授权后，这个地址可以只读拉取下面选的分支。',
+    fields: [
+      h('div', { class: 'field wide' }, h('label', {}, '拉取过的来源'),
+        h('div', { class: 'card table-scroll' }, h('table', { class: 'table' },
+          h('thead', {}, h('tr', {}, h('th', {}, 'IP'), h('th', {}, '客户端'), h('th', {}, '次数'), h('th', {}, '最近'))),
+          h('tbody', {}, reqs.map((q) => h('tr', {}, h('td', { class: 'mono' }, q.ip), h('td', {}, q.agent || '—'), h('td', {}, String(q.count)), h('td', {}, ago(q.last)))))))),
+      field('仓库', h('input', { value: slug, readonly: true, class: 'mono' })),
+      field('确认码', codeInput, null, h('span', {}, '在部署平台拿到的 GITREPO-AUTHORIZE.md 或提交说明里。看不到时也可以', reveal)),
+      field('分支', h('input', { name: 'branches', value: l.branches.join(', '), autocomplete: 'off' }), 'wide', '逗号分隔；留空表示全部分支'),
+      h('div', { class: 'checks wide' }, check('tags', '同时提供标签', l.tags)),
+      field('来源限制', select('allowed_ip', [['', '不限（部署平台的出口 IP 常会变化）'], ...[...new Set(reqs.map((q) => q.ip))].map((ip) => [ip, '只允许 ' + ip])], ''), 'wide'),
+      me && me.kind === 'user' ? field('你的密码', h('input', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), 'wide', '确认是你本人在授权') : null],
+    submit: async (d) => {
+      await api('POST', '/api/pull-links/' + l.id + '/approve', { code: d.code, repo: slug, branches: list(d.branches), tags: d.tags, allowed_ip: d.allowed_ip, password: d.password || '' });
+      rerender();
+      return '已授权，重新部署即可拉取';
+    },
+  });
+}
+
+function editPullModal(slug, l) {
+  return formModal({
+    title: '编辑拉取地址 #' + l.id, submitText: '保存',
+    fields: [
+      field('备注', h('input', { name: 'note', value: l.note, maxlength: '200' }), 'wide'),
+      field('分支', h('input', { name: 'branches', value: l.branches.join(', '), autocomplete: 'off' }), 'wide', '逗号分隔；留空表示全部分支'),
+      h('div', { class: 'checks wide' }, check('tags', '同时提供标签', l.tags)),
+      field('来源限制', h('input', { name: 'allowed_ip', value: l.allowed_ip, placeholder: '不限', class: 'mono' }), 'wide', 'IP 或网段，例如 203.0.113.7 或 203.0.113.0/24；留空表示不限')],
+    submit: async (d) => {
+      await api('PATCH', '/api/pull-links/' + l.id, { note: d.note, branches: list(d.branches), tags: d.tags, allowed_ip: d.allowed_ip });
+      rerender();
+      return '已保存';
+    },
+  });
 }
 
 // --------------------------------------------------------------- push rules

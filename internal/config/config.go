@@ -245,6 +245,14 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("GITREPO_EDGE_UPSTREAM"); v != "" {
 		c.Edge.Upstream = v
 	}
+	if v := os.Getenv("GITREPO_TRUSTED_PROXIES"); v != "" {
+		c.TrustedProxies = nil
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				c.TrustedProxies = append(c.TrustedProxies, p)
+			}
+		}
+	}
 }
 
 func (c *Config) validate() error {

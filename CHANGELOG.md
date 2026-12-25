@@ -20,6 +20,8 @@
 
 ### 功能
 
+- 免凭据拉取地址（`gr pull-url`，仓库页"部署"标签）：给只能填一个 git 地址、不支持令牌、密码或 SSH 密钥的部署平台用。地址本身是密钥（只保存哈希），授权前只提供一个带确认码的说明文件 `GITREPO-AUTHORIZE.md`，并记录拉取过的来源；管理员输入确认码、确认仓库和分支（账号登录时再输入密码）后，才只读提供选中的分支（可选标签、LFS 下载），之后可以修改分支、限定 IP 或网段、停用或删除。拉取地址固定使用 git 协议 v0，隐藏的分支不能按提交 ID 拉取。
+- `GITREPO_TRUSTED_PROXIES` 环境变量：和配置文件的 `trusted_proxies` 一样，用于在平台网关后面取得真实的客户端地址。
 - 推送规则（`gr rules`，控制台"推送规则"页面）：在 Hub 上检查每次 push 的提交说明（必须匹配 / 不能匹配、Signed-off-by）、新建分支和标签的名称、作者和提交者邮箱、禁止的文件路径、密钥（私钥、凭据文件、`.env`、常见平台令牌）和文件大小。只检查 Hub 上还没有的提交，已有历史不受影响；不符合时整个 push 被拒绝，所有原因一次列出，并记入审计日志。镜像只会收到合规的提交，不需要在 GitHub、GitLab 上开付费的规则功能。控制台有常用模板（Conventional Commits、禁止密钥、分支命名、公司邮箱、DCO）。
 - `gr hooks install`：在开发者的仓库里装 `commit-msg` 和 `pre-push` 钩子，用 Hub 上同样的规则在提交和 push 前检查（规则从 `GET /api/repos/{org}/{name}/push-rules` 读取，用远端已有的 git 凭据，缓存 10 分钟）。`gr rules check` 手动检查。
 - 分支保护可以限定谁能推送（`gr protect add … --pushers 'ci,user:alice'`）：其他人即使有写权限，推送匹配的分支也会被拒绝。
