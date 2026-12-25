@@ -215,6 +215,12 @@ gr backup restore acme/demo refs/backup/<时间>/refs/heads/main  # 恢复成新
 gr backup purge acme/demo --all --lfs --yes                     # 彻底清除
 ```
 
+**谁能拿到备份**：备份不会出现在 clone、fetch 和 `ls-remote` 里，知道提交 ID 也取不回来，HTTPS 和 SSH、协议 v0 和 v2 都一样，有写权限的人也不例外；要拿回备份，用上面的 `gr backup restore`。
+- Hub 在打包前检查客户端要的每个对象：提交和标签必须能从可见的分支或标签到达；只被备份（或 `refs/gitrepo/` 下的内部 ref）引用的文件和目录对象也不发送。被拒绝时，客户端会看到 `gitrepo: refusing to send <ID>: …`。
+- 协议 v2 的功能照常可用：partial clone（`--filter=blob:none`）、bundle-uri、按 ID 拉取分支上的提交。
+- 例外：已经没有任何 ref 引用、还没被 gc 删掉的对象里，文件和目录对象知道完整 ID 仍能取回（提交不能）。
+- 备份仍在 Hub 的磁盘上，实例快照也包含它们，所以泄露的密钥仍然要清除、要轮换，见下文。
+
 **推送了密钥怎么办**：先强推去掉它（分支受保护时，先用 `gr protect rm` 临时取消保护），再执行 `gr backup purge … --lfs`。清除会删除备份，并把只被备份引用的提交和 LFS 文件从 Hub 上彻底删掉（`git gc`），此后按 SHA 也取不回来。几点注意：
 - 清除期间这个仓库的 push 会被拒绝，提示稍后重试：push 可能让一个正要被删除的旧对象重新被引用。清除会先等正在进行的 push 结束，大仓库的 gc 可能需要几分钟；
 - 最近 5 分钟内写入的内容会被保留，例如为下一次 push 刚上传的 LFS 文件；
@@ -575,7 +581,7 @@ gr token rotate laptop            # 泄露了：不给宽限，旧值立即失�
 
 名为 `admin` 的 token 不能创建：这个名字留给启动时配置的管理员 token，审计日志里才不会混淆。
 
-注意：备份（`refs/backup/*`）不会出现在 clone、ls-remote、源码包和 bundle 里，但它们引用的对象仍在 Hub 仓库中。有读权限、又知道 SHA 的人可以通过协议 v2 按 SHA 取回这些对象，这和 GitHub 上悬空提交的情况一样。敏感内容请用 `gr backup purge` 彻底清除，见[备份与清除](#备份与清除)。
+注意：备份（`refs/backup/*`）不会出现在 clone、ls-remote、源码包和 bundle 里，知道 SHA 也不能通过 git 取回，但它们引用的对象仍在 Hub 仓库中。敏感内容请用 `gr backup purge` 彻底清除，见[备份与清除](#备份与清除)。
 
 ## 账户（用户名和密码）
 

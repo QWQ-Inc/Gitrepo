@@ -39,12 +39,17 @@ type Server struct {
 	Auth     *auth.Authenticator
 	Log      *slog.Logger
 
-	GitBin     string
-	ReposDir   string
-	HooksDir   string
-	HomeDir    string
-	SocketPath string
-	HookToken  string
+	GitBin   string
+	ReposDir string
+	HooksDir string
+	// PackObjectsHook is upload-pack's uploadpack.packObjectsHook (see
+	// githooks.PackObjects): it refuses objects that only hidden refs
+	// reach, which protocol v2 would otherwise send to anyone who names
+	// them.
+	PackObjectsHook string
+	HomeDir         string
+	SocketPath      string
+	HookToken       string
 	// MaxFileSize is the configured hard cap (0 = derive from remotes).
 	MaxFileSize     int64
 	PostReceiveWait time.Duration
@@ -371,14 +376,22 @@ func (s *Server) gitEnv(ctx context.Context, repo *store.Repo, p *auth.Principal
 	if bundles {
 		extraConfig = append(extraConfig, s.bundleConfig(repo)...)
 	}
-	env = append(env, gitConfigEnv(append([]string{
+	// Backups and internal refs are hidden from readers. Hiding a ref only
+	// keeps it out of the advertisement: under protocol v2 upload-pack
+	// sends any object a client asks for by ID, so the pack-objects hook
+	// checks every want against the refs that are not hidden.
+	config := []string{
 		"core.hooksPath", s.HooksDir,
 		"transfer.hideRefs", "refs/backup",
 		"transfer.hideRefs", "refs/gitrepo",
 		"receive.advertisePushOptions", "true",
 		"receive.fsckObjects", "true",
 		"uploadpack.allowFilter", "true",
-	}, extraConfig...)...)...)
+	}
+	if s.PackObjectsHook != "" {
+		config = append(config, "uploadpack.packObjectsHook", shellQuote(s.PackObjectsHook))
+	}
+	env = append(env, gitConfigEnv(append(config, extraConfig...)...)...)
 	if p != nil {
 		env = append(env, "REMOTE_USER="+p.Name)
 	}
@@ -524,6 +537,12 @@ func (s *Server) serveBundle(w http.ResponseWriter, r *http.Request, slug, file 
 func unauthorized(w http.ResponseWriter, msg string) {
 	w.Header().Set("WWW-Authenticate", `Basic realm="gitrepo"`)
 	http.Error(w, "gitrepo: "+msg, http.StatusUnauthorized)
+}
+
+// shellQuote quotes s for sh: upload-pack runs its pack-objects hook
+// through the shell.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // gitConfigEnv injects configuration through GIT_CONFIG_COUNT (git ≥ 2.31),

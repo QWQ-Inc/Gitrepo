@@ -41,7 +41,7 @@ func main() {
 		os.Exit(serve(os.Args[2:]))
 	case "hook":
 		if len(os.Args) < 3 {
-			fmt.Fprintln(os.Stderr, "usage: gitrepo hook <pre-receive|post-receive>")
+			fmt.Fprintln(os.Stderr, "usage: gitrepo hook <pre-receive|post-receive|pack-objects>")
 			os.Exit(2)
 		}
 		switch os.Args[2] {
@@ -49,6 +49,9 @@ func main() {
 			os.Exit(githooks.PreReceive(os.Stdin, os.Stderr))
 		case "post-receive":
 			os.Exit(githooks.PostReceive(os.Stdin, os.Stderr))
+		case "pack-objects":
+			// uploadpack.packObjectsHook: "git pack-objects …" follows.
+			os.Exit(githooks.PackObjects(os.Args[3:], os.Stdin, os.Stdout, os.Stderr))
 		default:
 			// Unknown hooks succeed so future git hook types never block pushes.
 			os.Exit(0)

@@ -218,6 +218,7 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) (*Server, error) {
 		GitBin:          cfg.Git.Binary,
 		ReposDir:        cfg.ReposDir(),
 		HooksDir:        cfg.HooksDir(),
+		PackObjectsHook: s.packObjectsHook(),
 		HomeDir:         cfg.HomeDir(),
 		SocketPath:      s.socketPath,
 		HookToken:       s.hookToken,
@@ -395,6 +396,7 @@ func (s *Server) writeShims() error {
 		filepath.Join(s.cfg.HooksDir(), "pre-receive"):  "#!/bin/sh\nexec " + q + " hook pre-receive\n",
 		filepath.Join(s.cfg.HooksDir(), "post-receive"): "#!/bin/sh\nexec " + q + " hook post-receive\n",
 		filepath.Join(s.cfg.BinDir(), "askpass"):        "#!/bin/sh\nexec " + q + " askpass \"$@\"\n",
+		s.packObjectsHook():                             "#!/bin/sh\nexec " + q + " hook pack-objects \"$@\"\n",
 	}
 	for path, body := range shims {
 		tmp := path + ".tmp"
@@ -407,6 +409,10 @@ func (s *Server) writeShims() error {
 	}
 	return nil
 }
+
+// packObjectsHook is upload-pack's uploadpack.packObjectsHook, which
+// refuses to send what only hidden refs reach (githooks.PackObjects).
+func (s *Server) packObjectsHook() string { return filepath.Join(s.cfg.BinDir(), "pack-objects") }
 
 // Handler returns the public HTTP handler.
 func (s *Server) Handler() http.Handler {

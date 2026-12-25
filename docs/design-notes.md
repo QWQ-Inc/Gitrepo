@@ -75,7 +75,7 @@ M1 完成后做了一次独立的代码评审，修正了以下问题，每一�
   - Hub 没有任何 ref 时，拒绝清空镜像。
   - 备份抓取后校验值是否与 lease 一致。
   - GitLab、Gitea 不再为了删除分支而删除通配保护规则。
-- **记录在案但不修改**：备份对象可以按 SHA 通过协议 v2 取回。保留协议 v2 的性能收益，风险与 GitHub 的悬空提交相同，已写入 README。
+- **记录在案但不修改**：备份对象可以按 SHA 通过协议 v2 取回。保留协议 v2 的性能收益，风险与 GitHub 的悬空提交相同，已写入 README。（后来修正了，见"隐藏的对象不按 ID 发送"一节。）
 
 ## Gitee
 
@@ -161,7 +161,7 @@ Hub 自己实现了 LFS 服务端（`internal/lfs`）：
 - **源码包：**
   - `git archive` 中途失败时中断响应，不会把截断的文件当作完整、可永久缓存的内容发出去。
   - 并发构建最多 8 个，超出时返回 503 和 `Retry-After`。
-- **仍然存在的限制：** 协议 v2 允许按 SHA 取得仓库里的任何对象，包括只被备份 ref 引用的对象。这一点通过"清除"解决，见下一节。
+- **仍然存在的限制：** 协议 v2 允许按 SHA 取得仓库里的任何对象，包括只被备份 ref 引用的对象。这一点通过"清除"解决，见下一节。（后来修正了，见"隐藏的对象不按 ID 发送"一节。）
 
 ## 备份管理：列出、恢复、清除
 
@@ -658,3 +658,18 @@ GitLab 的 push rules、GitHub 私有仓库的 rulesets 在这些平台上要付
 - **默认分支不在所选分支里时隐藏 HEAD**，否则 HEAD 会暴露默认分支的提交。
 - **LFS**：只处理 batch 请求，并只允许下载。返回的下载链接指向仓库原来的地址，自带签名令牌。
 - **只在 Hub 上**：拉取地址不复制到边缘节点。
+
+## 隐藏的对象不按 ID 发送
+
+`transfer.hideRefs` 只是不公布备份（`refs/backup/`）和内部 ref（`refs/gitrepo/`）。协议 v2 的 upload-pack 发送客户端点名的任何对象（gitprotocol-v2："Wants can be anything"），所以有读权限、又知道提交 ID 的人能取回强推前的提交，例如为了去掉密钥而强推掉的那个。考虑过的做法：
+
+- **所有读取都固定走 v0**（和拉取地址一样删掉 `Git-Protocol`，SSH 不传 `GIT_PROTOCOL`）：v0 只发送从公布的 ref 可达的对象。但这会让 bundle-uri 失效（v2 的命令），partial clone 按需取对象（`git checkout` 旧提交时）会失败，按 ID 拉取分支上不是最新的提交也会失败（这些都实际验证过），ref 前缀过滤也没有了。
+- **`uploadpack.allowAnySHA1InWant=false`、`allowReachableSHA1InWant=false`**：v2 不看这些设置。用 git 2.43 验证过：隐藏 ref 上的提交照样能按 ID 拉到。v2 解析 want 时根本不检查是否可达。
+- **采用的做法：`uploadpack.packObjectsHook`**。upload-pack 在打包前运行这个钩子（`gitrepo hook pack-objects`），把原本要执行的 `git pack-objects` 命令和要打包的对象交给它。v0、v2、HTTPS、SSH、边缘节点和拉取地址都走这一处。git 不从仓库自己的配置读这个设置，只认系统、全局和命令行范围；`GIT_CONFIG_COUNT` 传入的属于命令行范围（git ≥ 2.31）。钩子检查每个 want：
+  - 等于某个可见 ref 的值（普通的 clone 和 fetch 都是这样）：直接放行，只多一次 `for-each-ref`；
+  - 提交和标签：`rev-list --objects <wants> ^<可见 ref>` 没有输出才放行。这个判断是精确的，标签只能经由 ref 或外层标签到达，rev-list 会沿着它们走；
+  - 文件和目录对象（partial clone 按需取的就是这些）：先列出隐藏 ref 比可见 ref 多出来的对象（`rev-list --objects <隐藏> ^<可见>`），不在其中就放行。这个列表比实际多：rev-list 只把两段历史交界处提交的树标为排除，所以 amend 后强推（备份和分支共用一棵树），或者备份里带回了旧文件，都会把可见的对象也列进去。所以列表里出现的对象还要在可见历史里再找一遍（`--in-commit-order`，全部找到就停），找到了就放行。
+  - 读不懂的输入（不是对象 ID、`--not`、`--shallow <ID>` 的行），一律拒绝，不跳过。
+- **剩下的缺口**：没有任何 ref 引用的对象（例如清除时保留的最近 5 分钟内的内容，在下一次 gc 前）里，文件和目录对象不检查。要检查只能每次按需取对象都遍历全部对象。提交仍然取不到，要取文件对象必须知道它的完整 ID。
+- **拒绝的方式**：钩子退出码非 0，upload-pack 把钩子的 stderr 转给客户端（`remote: gitrepo: refusing to send …`），随后 git 还会打印一句"possible repository corruption"，这句没办法去掉。
+- **测试**：`TestBackupsAreNotFetchableByID` 用读权限的令牌和 SSH 密钥，按 ID 拉取被强推掉的提交（v0、v2），在 partial clone 里取备份里的文件和目录，并确认 shallow clone、按 ID 拉取分支上的旧提交和 partial clone 照常工作。去掉钩子，这个测试会失败。边缘节点的几个测试原来用"按 SHA 拉不到"来判断边缘删掉了对象，现在钩子会直接拒绝，所以改为直接检查边缘仓库里有没有这个对象。

@@ -72,11 +72,14 @@ func TestBackupManagement(t *testing.T) {
 		e.run(work, "push", "-q", hub, ":"+res.Branch) // undo: this creates another backup
 	})
 
-	t.Run("before a purge the commit is still fetchable by SHA (protocol v2)", func(t *testing.T) {
+	t.Run("before a purge the commit is on the hub but not fetchable by SHA", func(t *testing.T) {
+		if !e.git.HasObject(t.Context(), hubDir, secret) {
+			t.Fatal("the backed-up commit is not on the hub")
+		}
 		probe := filepath.Join(t.TempDir(), "probe")
 		e.run("", "init", "-q", probe)
-		if out, err := gitCmd(probe, "-c", "protocol.version=2", "fetch", "-q", hub, secret); err != nil {
-			t.Fatalf("expected the documented exposure: %v %s", err, out)
+		if out, err := gitCmd(probe, "-c", "protocol.version=2", "fetch", "-q", hub, secret); err == nil {
+			t.Fatalf("a backed-up commit was fetched by its SHA (protocol v2):\n%s", out)
 		}
 	})
 

@@ -105,16 +105,23 @@ exec git "$@"
 		secret := e.commit(work, "secret.txt", "AWS_SECRET=x\n")
 		e.run(work, "push", "-q", e.hubURL(dev.Token, "acme/app"), "main")
 		eventually(t, "secret on edge", 5*time.Second, func() bool { return fetchBySHA(n.url(dev.Token, "acme/app"), secret) == nil })
+		edgeRepo := filepath.Join(n.cfg.ReposDir(), "acme", "app.git")
+		if !e.git.HasObject(t.Context(), edgeRepo, secret) {
+			t.Fatalf("setup: %s is not the edge's copy", edgeRepo)
+		}
 		e.run(work, "reset", "-q", "--hard", "HEAD~1")
 		e.run(work, "push", "-q", "--force", e.hubURL(dev.Token, "acme/app"), "main")
 		ageObjects(t, e.hubRepo("acme/app"))
 		e.do(http.MethodPost, "/api/repos/acme/app/backups/purge", map[string]any{"all": true, "lfs": true}, nil)
-		if fetchBySHA(e.hubURL(dev.Token, "acme/app"), secret) == nil {
-			t.Fatal("setup: the hub still serves the purged commit")
+		if e.git.HasObject(t.Context(), e.hubRepo("acme/app"), secret) {
+			t.Fatal("setup: the hub still has the purged commit")
 		}
+		// No branch has it, so neither node sends it by SHA; the edge must
+		// also drop the object itself.
 		eventually(t, "purged commit gone from the edge", 10*time.Second, func() bool {
 			refs, err := lsRefs(n.url(dev.Token, "acme/app"))
-			return err == nil && refs["refs/heads/main"] != "" && fetchBySHA(n.url(dev.Token, "acme/app"), secret) != nil
+			return err == nil && refs["refs/heads/main"] != "" && fetchBySHA(n.url(dev.Token, "acme/app"), secret) != nil &&
+				!e.git.HasObject(t.Context(), edgeRepo, secret)
 		})
 	})
 
@@ -152,6 +159,11 @@ exec git "$@"
 		})
 		if fetchBySHA(x.url("", "acme/x"), oldSHA) == nil {
 			t.Fatal("an old private commit is fetchable anonymously by SHA")
+		}
+		if xRepo := filepath.Join(x.cfg.ReposDir(), "acme", "x.git"); !e.git.HasObject(t.Context(), xRepo, newSHA) {
+			t.Fatalf("setup: %s is not the edge's copy", xRepo)
+		} else if e.git.HasObject(t.Context(), xRepo, oldSHA) {
+			t.Fatal("the edge kept objects of the old private repository")
 		}
 	})
 
